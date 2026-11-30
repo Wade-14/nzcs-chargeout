@@ -97,6 +97,12 @@ async function jobSummaries(env, status) {
 // A tracked day's timer is removed in the same batch that saves the day.
 const timerCleanup = (env, body) => body && body.timer_id ? [env.DB.prepare("DELETE FROM timers WHERE id = ?1").bind(str(body.timer_id, 40))] : [];
 
+// Shared "Sent forms" list: one line per form sent, kept 7 days (never the form's contents).
+const SENT_KEEP_DAYS = 7;
+async function logSent(env, subject, who){
+  try{ await env.DB.prepare("INSERT INTO sent_log (id, subject, who, sent_at) VALUES (?1, ?2, ?3, ?4)").bind(uid(), str(subject, 250), str(who, 200), now()).run(); }catch(e){ /* the send itself already worked */ }
+}
+
 async function getJob(env, id) {
   const job = await env.DB.prepare("SELECT * FROM jobs WHERE id = ?1").bind(id).first();
   if (!job) return null;
@@ -185,7 +191,7 @@ async function handle(req, env, ctx) {
     const pdfB64 = String(body.pdf || "").replace(/\s+/g, "");
     if (!/^JVBER/.test(pdfB64) || pdfB64.length > MAX_PDF * 1.37) return fail(req, env, 400, "The PDF didn't come through. Try again.");
     const text = str(body.text, 4000).trim();
-    try { await sendMail(env, { to, subject, filename, pdfB64, text }); }
+    try { await sendMail(env, { to, subject, filename, pdfB64, text }); await logSent(env, subject, str(body.who, 200) || to.join(", ")); }
     catch (err) { return fail(req, env, 502, "The email didn't send (" + String(err && err.message || "unknown problem").replace(/\.$/, "") + ")."); }
     return json(req, env, { sent: true, to });
   }
@@ -198,6 +204,7 @@ async function handle(req, env, ctx) {
     await env.DB.prepare("INSERT INTO incidents (id, status, reported_by, summary, report, created_at, updated_at) VALUES (?1, 'open', ?2, ?3, ?4, ?5, ?5)")
       .bind(id, str(body.reported_by, 120), str(body.summary, 200), report, t).run();
     if (ctx && ctx.waitUntil) ctx.waitUntil(notifyManagers(env)); else await notifyManagers(env);
+    await logSent(env, "Incident / accident report" + (str(body.reported_by, 120) ? " – " + str(body.reported_by, 120) : ""), "the managers");
     return json(req, env, { id }, 201);
   }
   // Everything else about incidents is managers only (they can hold injury and medical details).
@@ -246,6 +253,12 @@ async function handle(req, env, ctx) {
     const body = await readBody(req);
     await env.DB.prepare("DELETE FROM push_subs WHERE endpoint = ?1").bind(str(body.endpoint, 1000)).run();
     return json(req, env, { subscribed: false });
+  }
+  // Everyone's sent forms for the last 7 days (subject, who, when).
+  if (path === "/api/sentlog" && req.method === "GET") {
+    const since = new Date(Date.now() - SENT_KEEP_DAYS * 86400000).toISOString();
+    const { results } = await env.DB.prepare("SELECT id, subject, who, sent_at FROM sent_log WHERE sent_at >= ?1 ORDER BY sent_at DESC LIMIT 300").bind(since).all();
+    return json(req, env, { sent: results });
   }
   /* ---------- Job sheets in progress (managers only) ---------- */
   if (path.startsWith("/api/jobsheets") && role !== "manager") return fail(req, env, 403, "Only managers can use job sheets.");
@@ -435,6 +448,8 @@ export default {
     if (event && event.cron === REMINDER_CRON) return monthlyJobsReminder(env);
     const cutoff = new Date(Date.now() - KEEP_COMPLETED_DAYS * 86400000).toISOString();
     await env.DB.prepare("DELETE FROM incidents WHERE status = 'complete' AND completed_at < ?1").bind(cutoff).run();
+    // Sent forms list keeps 7 days.
+    await env.DB.prepare("DELETE FROM sent_log WHERE sent_at < ?1").bind(new Date(Date.now() - SENT_KEEP_DAYS * 86400000).toISOString()).run();
     // Job sheets left untouched for a year are removed.
     await env.DB.prepare("DELETE FROM jobsheets WHERE updated_at < ?1").bind(cutoff).run();
     // Timers nobody saved into a day within a fortnight are forgotten.

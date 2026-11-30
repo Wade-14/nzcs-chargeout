@@ -349,7 +349,7 @@ body.drawer-open .drawer-shade{opacity:1;pointer-events:auto}
   <div id="sent-view" hidden>
     <div class="folder-head"><a class="btn btn-small back" href="#" id="sent-back">← All folders</a></div>
     <h2 class="folder-title">Sent forms</h2>
-    <p class="hint" style="margin:-4px 0 12px">Forms sent from this phone in the last 7 days.</p>
+    <p class="hint" style="margin:-4px 0 12px" id="sent-hint">Everyone's forms sent in the last 7 days.</p>
     <div id="sent-list"></div>
   </div>
   <div id="folder-view" hidden>
@@ -567,7 +567,7 @@ function emailText(form, purpose, staff){
   if (staff && staff.length) L.push("Staff: " + staff.join(", "));
   return L.join("\n");
 }
-async function emailPdf(file, to, subject, text){ return api("POST", "/api/mail", {to, subject, filename: file.name, pdf: await fileB64(file), text: text || ""}); }
+async function emailPdf(file, to, subject, text, who){ return api("POST", "/api/mail", {to, subject, who: who || "", filename: file.name, pdf: await fileB64(file), text: text || ""}); }
 
 /* ---------- Sending pop-up (Wade, 26-11-2026): "Sending form, please wait" then a big green tick ---------- */
 const SB_ICON = {sending:"", sent:"✓", outbox:"!", fail:"✕"};
@@ -621,17 +621,29 @@ const newId = () => crypto.randomUUID ? crypto.randomUUID() : String(Date.now())
 const SENT_KEY = "nzcs.sentlog", SENT_DAYS = 7;
 const sentAll = () => (store.get(SENT_KEY, []) || []).filter(e => Date.now() - new Date(e.at) < SENT_DAYS * 86400000);
 function sentSave(list){ store.set(SENT_KEY, list.slice(0, 300)); renderSentCount(); if (location.hash === "#sent") renderSent(); }
+// (renderSent() also refreshes the shared list from the server)
 function logSent(subject, who, status, id){ const e = {id: id || newId(), subject, who: who || "", status: status || "sent", at: new Date().toISOString()}; sentSave([e].concat(sentAll())); return e.id; }
 function markSent(id, status){ const list = sentAll(); const e = list.find(x => x.id === id); if (e){ e.status = status || "sent"; e.at = new Date().toISOString(); sentSave(list); } }
 function dropSent(id){ sentSave(sentAll().filter(x => x.id !== id)); }
 function renderSentCount(){ const c = $("#sent-count"); if (!c) return; const n = sentAll().filter(e => e.status === "pending").length; c.hidden = !n; c.textContent = n + " waiting"; }
-function renderSent(){
-  const list = sentAll(), host = $("#sent-list");
+// Shared list (everyone, last 7 days) from the server; this phone's Outbox forms show first as "Waiting to send".
+let sentShared = null, sentError = "";
+async function loadSentShared(){
+  try{ sentShared = (await api("GET", "/api/sentlog")).sent || []; sentError = ""; }
+  catch(err){ sentError = err.offline ? "No signal, so this shows only forms sent from this phone." : err.message; }
+  if (location.hash === "#sent") renderSent(true);
+}
+function renderSent(noFetch){
+  if (!noFetch) loadSentShared();
+  const mine = sentAll(), pending = mine.filter(e => e.status === "pending");
+  const shared = sentShared && !sentError ? sentShared.map(r => ({subject:r.subject, who:r.who, at:r.sent_at, status:"sent"})) : mine.filter(e => e.status !== "pending");
+  const list = pending.concat(shared), host = $("#sent-list");
+  $("#sent-hint").textContent = sentError || (sentShared ? "Everyone's forms sent in the last 7 days." : "Loading…");
   host.innerHTML = list.length ? list.map(e => `<div class="sent-row">
       <span class="st ${e.status === "pending" ? "wait" : "ok"}">${e.status === "pending" ? "Waiting to send (no signal)" : e.status === "shared" ? "Shared from the Outbox" : "Sent ✓"}</span>
       <b>${esc(String(e.subject || "").replace(/^NZCS /, ""))}</b>
       <span class="hint">${e.status === "pending" ? "Saved" : "Sent"} ${esc(ago(e.at))}${e.who ? " · to " + esc(e.who) : ""}</span></div>`).join("")
-    : `<p class="empty">Nothing sent from this phone in the last 7 days.</p>`;
+    : `<p class="empty">Nothing sent in the last 7 days.</p>`;
 }
 window.NZCS_SENTLOG = {logSent};
 // A server save made with no signal: a finished Charge Out (then emailed) or an incident submission.
@@ -665,7 +677,7 @@ async function flushOutbox(){
         if (it.kind === "incident"){ await api(it.method, it.path, it.body); await outboxDel(it.id); markSent(it.logId || it.id); outboxSent.push(it.subject); loadIncidents(); continue; }
         if (!mailOn) continue;
         const file = new File([it.blob], it.filename, {type:"application/pdf"});
-        await emailPdf(file, it.to, it.subject, it.text);
+        await emailPdf(file, it.to, it.subject, it.text, it.who);
         await outboxDel(it.id); markSent(it.logId || it.id); outboxSent.push(it.subject);
       }catch(err){
         if (err.offline) break;   // still no signal: try again later
@@ -1412,7 +1424,7 @@ async function sharePdf(){
   let file; try{ file = makeFile(finished); }catch(err){ return sendStatus(err.message, true); }
   if (mailOn && !mailFailed){
     const btn = $("#btn-share"); if (btn) btn.disabled = true; sendStatus("Sending…"); SB("sending", "Sending form…", "Please wait. Don't close the app.");
-    try{ await emailPdf(file, SEND_LIST, fileTitle(finished), emailText(CO_KINDS[kindOf(finished)].name, finished.job_name, Array.from(new Set(finished.days.flatMap(d => d.people || []))))); sendStatus("Sent to " + SEND_WHO + " (" + SEND_TO + ")."); finishedSent = true; logSent(fileTitle(finished), SEND_WHO); SB("sent", "Form sent", "Emailed to " + SEND_WHO + ".", clearSentCO); if (btn){ btn.disabled = false; btn.textContent = "Send again"; } return; }
+    try{ await emailPdf(file, SEND_LIST, fileTitle(finished), emailText(CO_KINDS[kindOf(finished)].name, finished.job_name, Array.from(new Set(finished.days.flatMap(d => d.people || [])))), SEND_WHO); sendStatus("Sent to " + SEND_WHO + " (" + SEND_TO + ")."); finishedSent = true; logSent(fileTitle(finished), SEND_WHO); SB("sent", "Form sent", "Emailed to " + SEND_WHO + ".", clearSentCO); if (btn){ btn.disabled = false; btn.textContent = "Send again"; } return; }
     catch(err){
       if (err.offline){ try{ await queueMail(file, SEND_LIST, fileTitle(finished), emailText(CO_KINDS[kindOf(finished)].name, finished.job_name, Array.from(new Set(finished.days.flatMap(d => d.people || [])))), SEND_WHO);
         if (btn){ btn.disabled = true; btn.textContent = "In the Outbox"; } finishedSent = true; SB("outbox", "No signal: saved in the Outbox", SB_OUTBOX, clearSentCO); return sendStatus("No signal. Saved in the Outbox: it will send by itself next time the app is open with signal. You can tap Done, start a new form."); }catch(e2){} }
