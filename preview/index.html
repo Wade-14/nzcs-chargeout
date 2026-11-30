@@ -139,6 +139,11 @@ body:not(.is-manager) .mgr-only{display:none !important}
 .sendbox.outbox .sendbox-icon{background:var(--amber-soft);color:var(--amber)}
 .sendbox.fail .sendbox-icon{background:var(--danger-soft);color:var(--danger)}
 @keyframes sbspin{to{transform:rotate(360deg)}}
+.sent-link{display:flex;justify-content:center;gap:8px;margin-top:14px}
+.sent-row{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;margin-bottom:10px;display:grid;gap:4px}
+.sent-row .st{font-weight:700;font-size:14px;justify-self:start;border-radius:999px;padding:2px 10px}
+.sent-row .st.ok{background:#dff3e6;color:#1d6b3e}
+.sent-row .st.wait{background:var(--amber-soft);color:var(--amber)}
 .outbox{background:var(--amber-soft);color:var(--amber);border-radius:var(--r);padding:12px 14px;margin-bottom:14px;display:grid;gap:8px;font-weight:600}
 .outbox.ok{background:var(--forest-soft);color:var(--forest)}
 .outbox ul{margin:0;padding-left:18px;font-weight:400;color:var(--ink)}
@@ -339,6 +344,13 @@ body.drawer-open .drawer-shade{opacity:1;pointer-events:auto}
   <div id="folder-root">
     <p class="home-sub">Choose a folder</p>
     <div class="tiles" id="folder-tiles"></div>
+    <a class="btn sent-link" href="#sent" id="btn-sent">Sent forms (last 7 days) <span class="count" id="sent-count" hidden></span></a>
+  </div>
+  <div id="sent-view" hidden>
+    <div class="folder-head"><a class="btn btn-small back" href="#" id="sent-back">← All folders</a></div>
+    <h2 class="folder-title">Sent forms</h2>
+    <p class="hint" style="margin:-4px 0 12px">Forms sent from this phone in the last 7 days.</p>
+    <div id="sent-list"></div>
   </div>
   <div id="folder-view" hidden>
     <div class="folder-head"><a class="btn btn-small back" href="#" id="folder-back">← All folders</a></div>
@@ -602,13 +614,35 @@ const outboxPut = item => outboxDo("readwrite", st => st.put(item));
 const outboxDel = id => outboxDo("readwrite", st => st.delete(id));
 let outboxSent = [], outboxBusy = false;
 const newId = () => crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random();
+
+/* ---------- Sent forms log (Wade, 30-11-2026): what this phone has sent in the last 7 days ----------
+   Kept on the phone only (localStorage "nzcs.sentlog"): subject (form – date – job – initials), who it went to,
+   when, and Sent / Waiting to send. Outbox items carry their log id and flip to Sent when they go. */
+const SENT_KEY = "nzcs.sentlog", SENT_DAYS = 7;
+const sentAll = () => (store.get(SENT_KEY, []) || []).filter(e => Date.now() - new Date(e.at) < SENT_DAYS * 86400000);
+function sentSave(list){ store.set(SENT_KEY, list.slice(0, 300)); renderSentCount(); if (location.hash === "#sent") renderSent(); }
+function logSent(subject, who, status, id){ const e = {id: id || newId(), subject, who: who || "", status: status || "sent", at: new Date().toISOString()}; sentSave([e].concat(sentAll())); return e.id; }
+function markSent(id, status){ const list = sentAll(); const e = list.find(x => x.id === id); if (e){ e.status = status || "sent"; e.at = new Date().toISOString(); sentSave(list); } }
+function dropSent(id){ sentSave(sentAll().filter(x => x.id !== id)); }
+function renderSentCount(){ const c = $("#sent-count"); if (!c) return; const n = sentAll().filter(e => e.status === "pending").length; c.hidden = !n; c.textContent = n + " waiting"; }
+function renderSent(){
+  const list = sentAll(), host = $("#sent-list");
+  host.innerHTML = list.length ? list.map(e => `<div class="sent-row">
+      <span class="st ${e.status === "pending" ? "wait" : "ok"}">${e.status === "pending" ? "Waiting to send (no signal)" : e.status === "shared" ? "Shared from the Outbox" : "Sent ✓"}</span>
+      <b>${esc(String(e.subject || "").replace(/^NZCS /, ""))}</b>
+      <span class="hint">${e.status === "pending" ? "Saved" : "Sent"} ${esc(ago(e.at))}${e.who ? " · to " + esc(e.who) : ""}</span></div>`).join("")
+    : `<p class="empty">Nothing sent from this phone in the last 7 days.</p>`;
+}
+window.NZCS_SENTLOG = {logSent};
 // A server save made with no signal: a finished Charge Out (then emailed) or an incident submission.
 async function queueSave(kind, method, path, body, subject, who){
-  await outboxPut({id:newId(), kind, method, path, body, subject, who, queuedAt:new Date().toISOString(), lastError:""});
+  const id = newId(); logSent(subject, who, "pending", id);
+  await outboxPut({id, logId:id, kind, method, path, body, subject, who, queuedAt:new Date().toISOString(), lastError:""});
   renderOutbox();
 }
 async function queueMail(file, to, subject, text, who){
-  await outboxPut({id: newId(), kind:"mail", to, subject, text: text || "", who: who || to.join(", "), filename: file.name, blob: file, queuedAt: new Date().toISOString(), lastError: ""});
+  const id = newId(); logSent(subject, who || to.join(", "), "pending", id);
+  await outboxPut({id, logId:id, kind:"mail", to, subject, text: text || "", who: who || to.join(", "), filename: file.name, blob: file, queuedAt: new Date().toISOString(), lastError: ""});
   renderOutbox();
 }
 async function flushOutbox(){
@@ -624,14 +658,15 @@ async function flushOutbox(){
           const {job} = await api(it.method, it.path, it.body);
           const file = makeFile(job), people = Array.from(new Set(job.days.flatMap(d => d.people || [])));
           await outboxDel(it.id);
-          await outboxPut({id:newId(), kind:"mail", to:SEND_LIST, subject:fileTitle(job), text:emailText(CO_KINDS[kindOf(job)].name, job.job_name, people), who:SEND_WHO, filename:file.name, blob:file, queuedAt:it.queuedAt, lastError:""});
+          const lid = it.logId || it.id; { const l = sentAll(); const e = l.find(x => x.id === lid); if (e){ e.subject = fileTitle(job); sentSave(l); } }
+          await outboxPut({id:newId(), logId:lid, kind:"mail", to:SEND_LIST, subject:fileTitle(job), text:emailText(CO_KINDS[kindOf(job)].name, job.job_name, people), who:SEND_WHO, filename:file.name, blob:file, queuedAt:it.queuedAt, lastError:""});
           loadJobs(); outboxBusy = false; return flushOutbox();
         }
-        if (it.kind === "incident"){ await api(it.method, it.path, it.body); await outboxDel(it.id); outboxSent.push(it.subject); loadIncidents(); continue; }
+        if (it.kind === "incident"){ await api(it.method, it.path, it.body); await outboxDel(it.id); markSent(it.logId || it.id); outboxSent.push(it.subject); loadIncidents(); continue; }
         if (!mailOn) continue;
         const file = new File([it.blob], it.filename, {type:"application/pdf"});
         await emailPdf(file, it.to, it.subject, it.text);
-        await outboxDel(it.id); outboxSent.push(it.subject);
+        await outboxDel(it.id); markSent(it.logId || it.id); outboxSent.push(it.subject);
       }catch(err){
         if (err.offline) break;   // still no signal: try again later
         it.lastError = err.message; await outboxPut(it);
@@ -657,19 +692,19 @@ document.addEventListener("click", async e => {
   if (t.id === "btn-ob-send"){ t.disabled = true; t.textContent = "Sending…"; await checkMail(); await flushOutbox(); return; }
   if (t.id === "btn-ob-ok"){ outboxSent = []; renderOutbox(); return; }
   if (t.dataset.obDel){ t.closest("[data-ob-delwrap]").innerHTML = `<span class="confirm">Delete this form? It won't be sent. <button type="button" class="btn-small btn-danger" data-ob-delyes="${t.dataset.obDel}">Delete</button></span>`; return; }
-  if (t.dataset.obDelyes){ await outboxDel(t.dataset.obDelyes); renderOutbox(); return; }
+  if (t.dataset.obDelyes){ const it0 = (await outboxAll()).find(x => x.id === t.dataset.obDelyes); await outboxDel(t.dataset.obDelyes); if (it0) dropSent(it0.logId || it0.id); renderOutbox(); return; }
   if (t.dataset.obShare){
     const it = (await outboxAll()).find(x => x.id === t.dataset.obShare); if (!it) return;
     const file = new File([it.blob], it.filename, {type:"application/pdf"});
     try{ navigator.clipboard && navigator.clipboard.writeText(it.to.join(", ")).catch(() => {}); }catch(e2){}
-    if (canShareFiles){ try{ await navigator.share({files:[file], title:it.subject}); await outboxDel(it.id); renderOutbox(); }catch(e2){} }
+    if (canShareFiles){ try{ await navigator.share({files:[file], title:it.subject}); await outboxDel(it.id); markSent(it.logId || it.id, "shared"); renderOutbox(); }catch(e2){} }
     else downloadFile(file);
   }
 });
 window.addEventListener("online", () => { checkMail().then(flushOutbox); });
 setInterval(() => { if (navigator.onLine && !document.hidden) flushOutbox(); }, 60000);
 const SHARE_HINT = who => canShareFiles ? `Opens your phone's share menu with the PDF attached. Pick Gmail or Outlook, then paste ${who} into the To line (it's copied for you).` : "Download the PDF, then use Open email and attach it from your Downloads.";
-function unlock(){ checkMail().then(flushOutbox); renderOutbox(); document.body.classList.toggle("is-manager", isManager()); loadSheets(); document.body.classList.remove("locked"); const mgr = !(auth && auth.role === "manager"); $("#role-pill").hidden = mgr; $("#role-pill-home").hidden = mgr; route(); loadJobs(); loadIncidents(); }
+function unlock(){ checkMail().then(flushOutbox); renderOutbox(); renderSentCount(); document.body.classList.toggle("is-manager", isManager()); loadSheets(); document.body.classList.remove("locked"); const mgr = !(auth && auth.role === "manager"); $("#role-pill").hidden = mgr; $("#role-pill-home").hidden = mgr; route(); loadJobs(); loadIncidents(); }
 $("#gate-form").addEventListener("submit", async e => {
   e.preventDefault();
   const code = $("#gate-code").value.trim(), err = $("#gate-err"), btn = $("#gate-go");
@@ -1377,7 +1412,7 @@ async function sharePdf(){
   let file; try{ file = makeFile(finished); }catch(err){ return sendStatus(err.message, true); }
   if (mailOn && !mailFailed){
     const btn = $("#btn-share"); if (btn) btn.disabled = true; sendStatus("Sending…"); SB("sending", "Sending form…", "Please wait. Don't close the app.");
-    try{ await emailPdf(file, SEND_LIST, fileTitle(finished), emailText(CO_KINDS[kindOf(finished)].name, finished.job_name, Array.from(new Set(finished.days.flatMap(d => d.people || []))))); sendStatus("Sent to " + SEND_WHO + " (" + SEND_TO + ")."); finishedSent = true; SB("sent", "Form sent", "Emailed to " + SEND_WHO + ".", clearSentCO); if (btn){ btn.disabled = false; btn.textContent = "Send again"; } return; }
+    try{ await emailPdf(file, SEND_LIST, fileTitle(finished), emailText(CO_KINDS[kindOf(finished)].name, finished.job_name, Array.from(new Set(finished.days.flatMap(d => d.people || []))))); sendStatus("Sent to " + SEND_WHO + " (" + SEND_TO + ")."); finishedSent = true; logSent(fileTitle(finished), SEND_WHO); SB("sent", "Form sent", "Emailed to " + SEND_WHO + ".", clearSentCO); if (btn){ btn.disabled = false; btn.textContent = "Send again"; } return; }
     catch(err){
       if (err.offline){ try{ await queueMail(file, SEND_LIST, fileTitle(finished), emailText(CO_KINDS[kindOf(finished)].name, finished.job_name, Array.from(new Set(finished.days.flatMap(d => d.people || [])))), SEND_WHO);
         if (btn){ btn.disabled = true; btn.textContent = "In the Outbox"; } finishedSent = true; SB("outbox", "No signal: saved in the Outbox", SB_OUTBOX, clearSentCO); return sendStatus("No signal. Saved in the Outbox: it will send by itself next time the app is open with signal. You can tap Done, start a new form."); }catch(e2){} }
@@ -1541,6 +1576,8 @@ function route(){
   const view = coKind ? "chargeout" : (ONEOFF[h] || investigating) ? "generic" : "home";
   $("#generic-extra").innerHTML = "";
   if (view === "home") showFolder(h.startsWith("#folder-") ? h.slice(8) : null);
+  const sentView = view === "home" && h === "#sent";
+  $("#sent-view").hidden = !sentView; if (sentView){ $("#folder-root").hidden = true; $("#folder-view").hidden = true; renderSent(); }
   document.body.classList.toggle("view-home", view === "home");
   document.body.classList.toggle("view-form", view === "chargeout");
   document.body.classList.toggle("view-generic", view === "generic");
@@ -1572,6 +1609,7 @@ const backToFolder = e => {
 $("#btn-home").addEventListener("click", backToFolder);
 $("#generic-home").addEventListener("click", backToFolder);
 $("#folder-back").addEventListener("click", e => { e.preventDefault(); goTo(""); });
+$("#sent-back").addEventListener("click", e => { e.preventDefault(); goTo(""); });
 
 /* ---------- incident reports (stored until a manager investigates) ---------- */
 let incidentsOpen = [];

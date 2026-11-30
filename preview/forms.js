@@ -1067,6 +1067,7 @@ async function submitReport(btn){
   btn.disabled = true; status("Submitting…"); SB("sending", "Sending report…", "Please wait. Don't close the app.");
   try{
     await window.NZCS_HOOKS.submitIncident({report: v, reported_by: (sig && sig.name) || (v.involved || [])[0] || "", summary: [v.event, v.project].filter(Boolean).join(" – ")});
+    if (window.NZCS_SENTLOG) window.NZCS_SENTLOG.logSent("Incident / accident report" + ((sig && sig.name) ? " – " + sig.name : ""), "the managers");
     drafts[current] = blankValues(FORMS[current]);
     SB("sent", "Report sent", "The managers have it and will complete the investigation.");
     $("#generic-send").innerHTML = `<h2>Submitted</h2><div class="done-box"><b>Report submitted.</b><span>The managers have it and will complete the investigation. Managers with alerts turned on have been notified.</span><button type="button" class="btn-small btn-ghost" id="g-new-report" style="justify-self:start">Start a new report</button></div>`;
@@ -1555,7 +1556,7 @@ async function share(){
   if (!R.emails.length) return status("Tick who to send it to (above the Send button).", true);
   if (mailOn()){
     const btn = $("#g-share"); if (btn) btn.disabled = true; status("Sending…"); SB("sending", "Sending form…", "Please wait. Don't close the app.");
-    try{ await window.NZCS_HOOKS.emailPdf(file, R.emails, fileTitle(), window.NZCS_HOOKS.emailText(FORMS[current].title, purposeOf(FORMS[current], values()), staffNames(FORMS[current], values()))); status("Sent to " + R.label + " (" + to + "). Tap Clear form when you're done."); values()._sent = true; SB("sent", "Form sent", "Emailed to " + R.label + ".", clearAndExit); offerSheetDone(); if (btn){ btn.disabled = false; btn.textContent = "Send again"; } return; }
+    try{ await window.NZCS_HOOKS.emailPdf(file, R.emails, fileTitle(), window.NZCS_HOOKS.emailText(FORMS[current].title, purposeOf(FORMS[current], values()), staffNames(FORMS[current], values()))); status("Sent to " + R.label + " (" + to + "). Tap Clear form when you're done."); values()._sent = true; if (window.NZCS_SENTLOG) window.NZCS_SENTLOG.logSent(fileTitle(), R.label); SB("sent", "Form sent", "Emailed to " + R.label + ".", clearAndExit); offerSheetDone(); if (btn){ btn.disabled = false; btn.textContent = "Send again"; } return; }
     catch(err){
       if (err.offline){ try{ await window.NZCS_HOOKS.queueMail(file, R.emails, fileTitle(), window.NZCS_HOOKS.emailText(FORMS[current].title, purposeOf(FORMS[current], values()), staffNames(FORMS[current], values())), R.label);
         if (btn){ btn.disabled = true; btn.textContent = "In the Outbox"; } values()._sent = true; SB("outbox", "No signal: saved in the Outbox", SB_OUTBOX, clearAndExit); return status("No signal. Saved in the Outbox: it will send by itself next time the app is open with signal. You can clear the form now."); }catch(e2){} }
