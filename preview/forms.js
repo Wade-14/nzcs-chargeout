@@ -841,7 +841,7 @@ FORMS.jobSheet = {
     ]},
     { title: "Materials required", fields: [
       { id:"materials", type:"productRows", label:"Materials required", noun:"material", itemLabel:"Material", startRows:3, qtyLabel:"Quantity", qtyPlaceholder:"Leave blank for As required", emptyQty:"As required",
-        options:["Fertiliser","Water","Glyphosate","Penetrant","Dye","Combiguards","Fuel","Premix Fuel","Prefeed","HSB","Feratox","Sentrys","Sentry Pluses","DOC200","Plants","Other"] },
+        options:["Fertiliser","Water","Glyphosate","Glyphosate gel","Penetrant","Dye","Combiguards","Fuel","Premix Fuel","Prefeed","HSB","Feratox","Sentrys","Sentry Pluses","DOC200","Plants","Other"] },
       { id:"materialNotes", type:"textarea", label:"Material details", placeholder:"Who supplies them, where to pick up, etc.", big:true },
     ]},
     { title: "Equipment required", fields: [
