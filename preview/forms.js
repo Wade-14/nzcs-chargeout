@@ -130,6 +130,7 @@ const FORMS = {
   kill: {
     staffField: "staff",
     hash: "#kill-sheet",
+    drafts: true,   // filled in over 5–6 hours (Wade, 07-12-2026)
     title: "Kill Sheet",
     pdfTitle: "NZCS Ungulate Control Kill Sheet",
     blurb: "Shooting and counting: animals seen and shot, rifles used, time on the block.",
@@ -610,6 +611,7 @@ const DISC = ["Discussed"];
 const disc = id => v => v[id] === "Discussed";
 FORMS.access = {
   hash: "#access-agreement",
+  drafts: true,   // pre-filled at the office, finished with the landowner (Wade, 07-12-2026); the Non-PCA copy inherits it
   title: "Landowner Access Agreement for PCA Properties",
   pdfTitle: "NZCS Landowner Access Agreement",
   blurb: "Landowner permission for biosecurity work on a PCA property, with activities discussed and signature.",
@@ -1040,6 +1042,7 @@ function render(){
   }).join("") + `<section class="card" id="generic-send"><h2>${form.mode === "submit" ? "Submit" : form.mode === "investigate" ? "Finish" : "Send"}</h2>${form.mode === "submit" ? submitHTML() : form.mode === "investigate" ? investigateHTML() : sendHTML(form)}</section>`;
   rerenderIfShapeChanged.last = shapeOf();
   initSigs();
+  if (form.drafts) renderDraftInbox();
   requestAnimationFrame(() => host.querySelectorAll("textarea[data-grow]").forEach(growBox));
 }
 // Read-only view of answers someone else already gave (the employee's part, seen by the investigating manager)
@@ -1108,6 +1111,40 @@ async function saveInvestigation(complete, btn){
     } else status("Saved. You can come back to it from the incident list.");
   }catch(err){ btn.disabled = false; status(err.offline ? "No signal. Try again when you have signal." : err.message, true); }
 }
+/* ---------- Drafts on this phone (Kill Sheet, Landowner Access Agreements; Wade 07-12-2026) ----------
+   "Save as draft" keeps the answers in localStorage ("nzcs.formdrafts.<form>"), so they survive closing the app
+   and work with no signal. Map pictures aren't kept (redrawn on open). A draft is removed once it's sent. */
+const DRAFT_KEY = k => "nzcs.formdrafts." + k;
+const draftIds = {};   // which saved draft each form is currently editing (per form, so forms never mix)
+function draftsOf(k){ try{ return JSON.parse(localStorage.getItem(DRAFT_KEY(k)) || "[]"); }catch(e){ return []; } }
+function putDrafts(k, list){ try{ localStorage.setItem(DRAFT_KEY(k), JSON.stringify(list)); return true; }catch(e){ return false; } }
+const whenSaved = iso => { const d = new Date(iso), p2 = x => String(x).padStart(2, "0"), h = d.getHours(); return `${p2(d.getDate())}-${p2(d.getMonth()+1)}-${d.getFullYear()} ${h % 12 || 12}:${p2(d.getMinutes())} ${h < 12 ? "am" : "pm"}`; };
+function saveDraft(btn){
+  const form = FORMS[current], v = values(), data = JSON.parse(JSON.stringify(v));
+  delete data._sent;
+  form.sections.forEach(sec => sec.fields.forEach(f => { if (f.type === "location" && data[f.id]) data[f.id].map = null; }));
+  const list = draftsOf(current), id = draftIds[current] || (Date.now().toString(36) + Math.random().toString(36).slice(2, 7));
+  const entry = {id, title: purposeOf(form, v) || form.title, savedAt: new Date().toISOString(), values: data};
+  const i = list.findIndex(d => d.id === id); if (i >= 0) list.splice(i, 1);
+  list.unshift(entry);
+  if (!putDrafts(current, list)) return status("Couldn't save the draft: this phone's storage is full.", true);
+  draftIds[current] = id; btn.textContent = "Save draft";
+  status("Saved as a draft on this phone (" + whenSaved(entry.savedAt) + "). Open it any time from Drafts at the top of this form.");
+  renderDraftInbox();
+}
+function dropCurrentDraft(){
+  if (!(FORMS[current].drafts && draftIds[current])) return;
+  putDrafts(current, draftsOf(current).filter(d => d.id !== draftIds[current])); draftIds[current] = null;
+}
+function renderDraftInbox(){
+  const host = document.querySelector("#generic-extra"), form = FORMS[current];
+  if (!host || !form || !form.drafts) return;
+  const list = draftsOf(current), open = draftIds[current];
+  host.innerHTML = list.length ? `<div class="inbox"><h2>Drafts on this phone (${list.length})</h2>` +
+    list.map(d => `<div class="inc" style="display:flex;justify-content:space-between;gap:10px;align-items:center"><button type="button" class="btn-ghost" data-draft="${d.id}" style="text-align:left;flex:1;min-width:0"><b>${esc(d.title)}</b><span class="meta" style="display:block">${open === d.id ? "Open below · " : ""}Saved ${esc(whenSaved(d.savedAt))}</span></button><span data-draftdelwrap="${d.id}"><button type="button" class="btn-small btn-ghost" data-draftdel="${d.id}">Delete</button></span></div>`).join("") +
+    `<span class="hint">Tap a draft to carry on with it. To start a new one, fill in the form below.</span></div>` : "";
+}
+
 // Job sheets: save to the shared "in progress" list (managers only). Map images aren't saved, to keep it small.
 async function saveSheet(btn){
   const form = FORMS[current], v = values();
@@ -1171,6 +1208,7 @@ function sendHTML(form, after){
   return `<div class="send"><div><span class="hint">To ${esc(form.sendToLabel)}:</span> <span class="addr">${form.sendTo.map(esc).join(", ")}</span></div>
     <div class="btns"><button type="button" class="btn-hivis" id="g-share">Send PDF</button><button type="button" id="g-pdf">Download PDF</button><a class="btn" id="g-mail" href="#">Open email</a></div>
     <span class="hint" id="g-share-hint">${shareHint()}</span>
+    ${form.drafts ? `<div class="btns"><button type="button" id="g-save-draft">${draftIds[current] ? "Save draft" : "Save as draft"}</button></div><span class="hint">Not finished? Save it as a draft on this phone and come back to it later.</span>` : ""}
     <div class="status" id="g-status" role="status"></div>
     <div class="btns"><span id="g-clear-wrap"><button type="button" class="btn-small btn-ghost" id="g-clear">Clear form and start again</button></span></div></div>`;
 }
@@ -1300,13 +1338,20 @@ function bind(){
     if (t.dataset.locate) return locate(t.dataset.locate, t);
     if (t.dataset.gto !== undefined){ const k = +t.dataset.gto, list = v._to || (v._to = []); v._to = list.includes(k) ? list.filter(x => x !== k) : list.concat(k); t.setAttribute("aria-pressed", String(v._to.includes(k))); return; }
     if (t.id === "g-save-sheet") return saveSheet(t);
+    if (t.id === "g-save-draft") return saveDraft(t);
     if (t.id === "g-sheet-done"){ window.NZCS_HOOKS.deleteJobSheet(invContext.sheetId).then(() => { invContext = null; $("#g-after").innerHTML = ""; status("Removed from Job sheets in progress."); }).catch(err => status(err.message, true)); return; }
     if (t.id === "g-share") return share();
     if (t.id === "g-pdf") return download();
     if (t.id === "g-mail"){ e.preventDefault(); location.href = mailHref(); return; }
     if (t.id === "g-clear"){ $("#g-clear-wrap").innerHTML = `<span class="confirm">Clear everything on this form? <button type="button" class="btn-small btn-primary" id="g-clear-yes">Clear</button><button type="button" class="btn-small" id="g-clear-no">Keep</button></span>`; return; }
-    if (t.id === "g-clear-yes"){ if (FORMS[current].saveable) invContext = null; drafts[current] = blankValues(FORMS[current]); rerenderIfShapeChanged.last = null; render(); window.scrollTo(0,0); return; }
+    if (t.id === "g-clear-yes"){ if (FORMS[current].saveable) invContext = null; if (FORMS[current].drafts) draftIds[current] = null; drafts[current] = blankValues(FORMS[current]); rerenderIfShapeChanged.last = null; render(); window.scrollTo(0,0); return; }
     if (t.id === "g-clear-no"){ $("#g-clear-wrap").innerHTML = `<button type="button" class="btn-small btn-ghost" id="g-clear">Clear form and start again</button>`; }
+  });
+  document.addEventListener("click", e => {
+    const t = e.target.closest("[data-draft],[data-draftdel],[data-draftdelyes]"); if (!t || !current) return;
+    if (t.dataset.draft){ const d = draftsOf(current).find(x => x.id === t.dataset.draft); if (d){ window.NZCS_FORMS_ENGINE.openWith(current, d.values, {draftId: d.id}); window.scrollTo(0, 0); } return; }
+    if (t.dataset.draftdel){ t.closest("[data-draftdelwrap]").innerHTML = `<span class="confirm">Delete this draft? <button type="button" class="btn-small btn-danger" data-draftdelyes="${t.dataset.draftdel}">Delete</button></span>`; return; }
+    if (t.dataset.draftdelyes){ putDrafts(current, draftsOf(current).filter(x => x.id !== t.dataset.draftdelyes)); if (draftIds[current] === t.dataset.draftdelyes) draftIds[current] = null; renderDraftInbox(); }
   });
   document.addEventListener("click", e => { document.querySelectorAll("#generic-body details.dd[open]").forEach(dd => { if (!dd.contains(e.target)) dd.open = false; }); });
   window.addEventListener("resize", () => { if (current) { clearTimeout(bind.t); bind.t = setTimeout(initSigs, 150); } });
@@ -1560,10 +1605,10 @@ async function share(){
   if (!R.emails.length) return status("Tick who to send it to (above the Send button).", true);
   if (mailOn()){
     const btn = $("#g-share"); if (btn) btn.disabled = true; status("Sending…"); SB("sending", "Sending form…", "Please wait. Don't close the app.");
-    try{ await window.NZCS_HOOKS.emailPdf(file, R.emails, fileTitle(), window.NZCS_HOOKS.emailText(FORMS[current].title, purposeOf(FORMS[current], values()), staffNames(FORMS[current], values())), R.label); status("Sent to " + R.label + " (" + to + "). Tap Clear form when you're done."); values()._sent = true; if (window.NZCS_SENTLOG) window.NZCS_SENTLOG.logSent(fileTitle(), R.label); SB("sent", "Form sent", "Emailed to " + R.label + ".", clearAndExit); offerSheetDone(); if (btn){ btn.disabled = false; btn.textContent = "Send again"; } return; }
+    try{ await window.NZCS_HOOKS.emailPdf(file, R.emails, fileTitle(), window.NZCS_HOOKS.emailText(FORMS[current].title, purposeOf(FORMS[current], values()), staffNames(FORMS[current], values())), R.label); status("Sent to " + R.label + " (" + to + "). Tap Clear form when you're done."); values()._sent = true; dropCurrentDraft(); if (window.NZCS_SENTLOG) window.NZCS_SENTLOG.logSent(fileTitle(), R.label); SB("sent", "Form sent", "Emailed to " + R.label + ".", clearAndExit); offerSheetDone(); if (btn){ btn.disabled = false; btn.textContent = "Send again"; } return; }
     catch(err){
       if (err.offline){ try{ await window.NZCS_HOOKS.queueMail(file, R.emails, fileTitle(), window.NZCS_HOOKS.emailText(FORMS[current].title, purposeOf(FORMS[current], values()), staffNames(FORMS[current], values())), R.label);
-        if (btn){ btn.disabled = true; btn.textContent = "In the Outbox"; } values()._sent = true; SB("outbox", "No signal: saved in the Outbox", SB_OUTBOX, clearAndExit); return status("No signal. Saved in the Outbox: it will send by itself next time the app is open with signal. You can clear the form now."); }catch(e2){} }
+        if (btn){ btn.disabled = true; btn.textContent = "In the Outbox"; } values()._sent = true; dropCurrentDraft(); SB("outbox", "No signal: saved in the Outbox", SB_OUTBOX, clearAndExit); return status("No signal. Saved in the Outbox: it will send by itself next time the app is open with signal. You can clear the form now."); }catch(e2){} }
       SB("fail", "The form didn't send", (err.offline ? "No signal." : err.message) + " Tap Share PDF instead.");
       window.NZCS_HOOKS.mailFailed(); if (btn){ btn.disabled = false; btn.textContent = "Share PDF instead"; } const h = $("#g-share-hint"); if (h) h.textContent = shareHint();
       return status((err.offline ? "No signal, so the email didn't send." : err.message) + " Tap Share PDF instead to use your phone's share menu.", true); }
@@ -1586,13 +1631,14 @@ function download(){
 window.NZCS_FORMS_ENGINE = {
   forms: FORMS,
   // A form that was already sent starts fresh when opened again, so the next person never sees it.
-  open(key){ current = key; if (!drafts[key] || drafts[key]._sent) drafts[key] = blankValues(FORMS[key]); rerenderIfShapeChanged.last = null; render(); requestAnimationFrame(initSigs); },
+  open(key){ current = key; if (!drafts[key] || drafts[key]._sent){ drafts[key] = blankValues(FORMS[key]); if (FORMS[key].drafts) draftIds[key] = null; } rerenderIfShapeChanged.last = null; render(); requestAnimationFrame(initSigs); },
   // Open a form filled with answers from elsewhere (an incident being investigated)
-  openWith(key, filled, ctx){ current = key; invContext = ctx || null; drafts[key] = Object.assign(blankValues(FORMS[key]), filled || {}); rerenderIfShapeChanged.last = null; render(); requestAnimationFrame(initSigs);
+  openWith(key, filled, ctx){ current = key; if (FORMS[key].drafts){ draftIds[key] = (ctx && ctx.draftId) || null; ctx = null; } invContext = ctx || null; drafts[key] = Object.assign(blankValues(FORMS[key]), filled || {}); rerenderIfShapeChanged.last = null; render(); requestAnimationFrame(initSigs);
     // A saved job sheet keeps the GPS but not the map picture: draw it again.
     FORMS[key].sections.forEach(sec => sec.fields.forEach(f => { const L = drafts[key][f.id]; if (f.type === "location" && L && L.lat && !L.map) makeMap(L.lat, L.lng).then(img => { if (img && current === key){ L.map = img; render(); } }); }));
   },
   sheetContext: () => invContext,
+  draftCount: key => FORMS[key] && FORMS[key].drafts ? draftsOf(key).length : 0,
   // Called when the app comes back after 5+ minutes in the background: clear an already-sent form left on screen.
   clearIfSent(){ if (current && drafts[current] && drafts[current]._sent) clearAndExit(); },
   showMessage(html){ $("#generic-body").innerHTML = html; },

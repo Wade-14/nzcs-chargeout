@@ -1606,7 +1606,9 @@ function route(){
   if (view !== "home") closeDrawer();
   if (view === "home"){
     closePanel(); Object.keys(CO_KINDS).forEach(k => { $("#tile-draft-" + k).hidden = !coStarted(k); });
-    if (ENGINE) Object.keys(ENGINE.forms).forEach(k => { const b = $("#tile-draft-" + k); if (b) b.hidden = !ENGINE.isStarted(k); });
+    if (ENGINE) Object.keys(ENGINE.forms).forEach(k => { const b = $("#tile-draft-" + k); if (!b) return;
+      const started = ENGINE.isStarted(k), n = ENGINE.draftCount ? ENGINE.draftCount(k) : 0;
+      b.hidden = !started && !n; b.textContent = started ? "Form started" : plural(n, "draft") + " saved"; });
     updateFolderBadges();
   }
   if (view === "chargeout") setTimeout(sizeCanvas, 30);
