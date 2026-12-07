@@ -42,7 +42,7 @@ All forms work the same way: fill in top to bottom, sign, then tap **Send PDF**.
 - **A half-filled form is kept while the app stays open.** The folder shows **Form started**. If you close the app fully, the form is wiped (Charge Out is the exception, see below).
 - **Clear form and start again** wipes the form once you've sent it.
 
-**Saving a draft (Kill Sheet and Landowner Access Agreements):** not finished? Tap **Save as draft** at the bottom. The draft stays on your phone, even if the app is closed. Open it later from **Drafts on this phone** at the top of the form. Once it's sent, the draft is removed.
+**Saving a draft (Kill Sheet and Landowner Access Agreements):** not finished? Tap **Save as draft** at the bottom and open it later from **Drafts** at the top of the form. Once it's sent, the draft is removed. Kill Sheet drafts stay on your phone. Access agreement drafts are shared, so any phone can open and finish them (with no signal they save to your phone until you save again in signal).
 
 **Where forms go:** Charge Outs go to Sam, Wade and Gareth. Finished incident reports go to Wade, Gareth and Toby. Every other form goes to Wade and Gareth.
 

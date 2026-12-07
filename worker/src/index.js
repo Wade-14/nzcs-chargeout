@@ -260,6 +260,38 @@ async function handle(req, env, ctx) {
     const { results } = await env.DB.prepare("SELECT id, subject, who, sent_at FROM sent_log WHERE sent_at >= ?1 ORDER BY sent_at DESC LIMIT 300").bind(since).all();
     return json(req, env, { sent: results });
   }
+  /* ---------- Shared form drafts (Landowner Access Agreements; any code) ---------- */
+  const DRAFT_FORMS = ["access", "accessOther"];
+  if (path === "/api/drafts" && req.method === "GET") {
+    const form = url.searchParams.get("form");
+    if (!DRAFT_FORMS.includes(form)) return fail(req, env, 400, "Unknown form.");
+    const { results } = await env.DB.prepare("SELECT id, title, updated_at FROM form_drafts WHERE form = ?1 ORDER BY updated_at DESC LIMIT 100").bind(form).all();
+    return json(req, env, { drafts: results });
+  }
+  if (path === "/api/drafts" && req.method === "POST") {
+    const body = await readBody(req);
+    if (!DRAFT_FORMS.includes(body.form)) return fail(req, env, 400, "Unknown form.");
+    const d = JSON.stringify(body.data || {}); if (d.length > 500_000) return fail(req, env, 400, "That draft is too big to save.");
+    const t = now(), id = uid();
+    await env.DB.prepare("INSERT INTO form_drafts (id, form, title, data, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)").bind(id, body.form, str(body.title, 200), d, t).run();
+    return json(req, env, { id }, 201);
+  }
+  if ((m = path.match(/^\/api\/drafts\/([\w-]{36})$/))) {
+    const id = m[1];
+    if (req.method === "GET") {
+      const r = await env.DB.prepare("SELECT * FROM form_drafts WHERE id = ?1").bind(id).first();
+      if (!r) return fail(req, env, 404, "That draft no longer exists. It may have been sent or deleted on another phone.");
+      return json(req, env, { draft: { id: r.id, form: r.form, title: r.title, updated_at: r.updated_at, data: JSON.parse(r.data) } });
+    }
+    if (req.method === "PUT") {
+      const body = await readBody(req);
+      const d = JSON.stringify(body.data || {}); if (d.length > 500_000) return fail(req, env, 400, "That draft is too big to save.");
+      const r = await env.DB.prepare("UPDATE form_drafts SET title = ?2, data = ?3, updated_at = ?4 WHERE id = ?1").bind(id, str(body.title, 200), d, now()).run();
+      if (!r.meta || !r.meta.changes) return fail(req, env, 404, "That draft no longer exists. It may have been sent or deleted on another phone.");
+      return json(req, env, { id });
+    }
+    if (req.method === "DELETE") { await env.DB.prepare("DELETE FROM form_drafts WHERE id = ?1").bind(id).run(); return json(req, env, { deleted: id }); }
+  }
   /* ---------- Job sheets in progress (managers only) ---------- */
   if (path.startsWith("/api/jobsheets") && role !== "manager") return fail(req, env, 403, "Only managers can use job sheets.");
   const sheetData = body => { const d = JSON.stringify(body.data || {}); if (d.length > 200_000) throw new Error("That job sheet is too big to save."); return d; };
@@ -450,6 +482,8 @@ export default {
     await env.DB.prepare("DELETE FROM incidents WHERE status = 'complete' AND completed_at < ?1").bind(cutoff).run();
     // Sent forms list keeps 7 days.
     await env.DB.prepare("DELETE FROM sent_log WHERE sent_at < ?1").bind(new Date(Date.now() - SENT_KEEP_DAYS * 86400000).toISOString()).run();
+    // Shared drafts left untouched for a year are removed.
+    await env.DB.prepare("DELETE FROM form_drafts WHERE updated_at < ?1").bind(cutoff).run();
     // Job sheets left untouched for a year are removed.
     await env.DB.prepare("DELETE FROM jobsheets WHERE updated_at < ?1").bind(cutoff).run();
     // Timers nobody saved into a day within a fortnight are forgotten.

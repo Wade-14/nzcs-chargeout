@@ -613,6 +613,7 @@ const disc = id => v => v[id] === "Discussed";
 FORMS.access = {
   hash: "#access-agreement",
   drafts: true,   // pre-filled at the office, finished with the landowner (Wade, 07-12-2026); the Non-PCA copy inherits it
+  draftsCloud: true,   // shared between phones (saved on the server); falls back to the phone with no signal
   // Draft name: PCA (or property) name – landowner / farmer's name
   draftTitle: v => [(v.pca || "").trim(), (v.signee || v.ownerName || "").trim()].filter(Boolean).join(" – ") || "Access agreement (no names yet)",
   title: "Landowner Access Agreement for PCA Properties",
@@ -1118,33 +1119,84 @@ async function saveInvestigation(complete, btn){
    "Save as draft" keeps the answers in localStorage ("nzcs.formdrafts.<form>"), so they survive closing the app
    and work with no signal. Map pictures aren't kept (redrawn on open). A draft is removed once it's sent. */
 const DRAFT_KEY = k => "nzcs.formdrafts." + k;
-const draftIds = {};   // which saved draft each form is currently editing (per form, so forms never mix)
 function draftsOf(k){ try{ return JSON.parse(localStorage.getItem(DRAFT_KEY(k)) || "[]"); }catch(e){ return []; } }
 function putDrafts(k, list){ try{ localStorage.setItem(DRAFT_KEY(k), JSON.stringify(list)); return true; }catch(e){ return false; } }
 const whenSaved = iso => { const d = new Date(iso), p2 = x => String(x).padStart(2, "0"), h = d.getHours(); return `${p2(d.getDate())}-${p2(d.getMonth()+1)}-${d.getFullYear()} ${h % 12 || 12}:${p2(d.getMinutes())} ${h < 12 ? "am" : "pm"}`; };
-function saveDraft(btn){
-  const form = FORMS[current], v = values(), data = JSON.parse(JSON.stringify(v));
-  delete data._sent;
+const draftIds = {};   // per form: {id, cloud} of the draft being edited, so forms never mix
+const H = () => window.NZCS_HOOKS || {};
+const isCloud = () => !!(FORMS[current].draftsCloud && H().drafts);
+const cloudCache = {};  // per form: {at, list, error}
+const PENDING_DEL = "nzcs.draftdel";   // shared drafts sent with no signal: delete them once there's signal
+async function retryDeletes(){
+  let ids; try{ ids = JSON.parse(localStorage.getItem(PENDING_DEL) || "[]"); }catch(e){ ids = []; }
+  if (!ids.length) return;
+  const left = [];
+  for (const id of ids){ try{ await H().drafts.del(id); }catch(e){ if (e.offline) left.push(id); } }
+  try{ localStorage.setItem(PENDING_DEL, JSON.stringify(left)); }catch(e){}
+}
+function draftData(form, v){
+  const data = JSON.parse(JSON.stringify(v)); delete data._sent;
   form.sections.forEach(sec => sec.fields.forEach(f => { if (f.type === "location" && data[f.id]) data[f.id].map = null; }));
-  const list = draftsOf(current), id = draftIds[current] || (Date.now().toString(36) + Math.random().toString(36).slice(2, 7));
-  const entry = {id, title: (form.draftTitle ? form.draftTitle(v) : purposeOf(form, v)) || form.title, savedAt: new Date().toISOString(), values: data};
-  const i = list.findIndex(d => d.id === id); if (i >= 0) list.splice(i, 1);
-  list.unshift(entry);
-  if (!putDrafts(current, list)) return status("Couldn't save the draft: this phone's storage is full.", true);
-  draftIds[current] = id; btn.textContent = "Save draft";
-  status("Saved as a draft on this phone (" + whenSaved(entry.savedAt) + "). Open it any time from Drafts at the top of this form.");
-  renderDraftInbox();
+  return data;
+}
+function saveLocal(id, title, data){
+  const list = draftsOf(current); const i = list.findIndex(d => d.id === id); if (i >= 0) list.splice(i, 1);
+  const entry = {id, title, savedAt: new Date().toISOString(), values: data}; list.unshift(entry);
+  return putDrafts(current, list) ? entry : null;
+}
+async function saveDraft(btn){
+  const form = FORMS[current], v = values(), data = draftData(form, v);
+  const title = (form.draftTitle ? form.draftTitle(v) : purposeOf(form, v)) || form.title, cur = draftIds[current];
+  btn.disabled = true;
+  try{
+    if (isCloud()){
+      status("Saving…");
+      try{
+        let id;
+        try{ id = await H().drafts.save(current, cur && cur.cloud ? cur.id : null, title, data); }
+        catch(err){ if (!/no longer exists/.test(err.message)) throw err; id = await H().drafts.save(current, null, title, data); }   // sent or deleted elsewhere: save as a new draft
+        if (cur && !cur.cloud) putDrafts(current, draftsOf(current).filter(d => d.id !== cur.id));   // moved from the phone to the cloud
+        draftIds[current] = {id, cloud: true}; btn.textContent = "Save draft"; delete cloudCache[current];
+        status("Saved as a shared draft. Any phone can open it from Drafts at the top of this form.");
+        return renderDraftInbox(true);
+      }catch(err){ if (!err.offline) return status(err.message, true); }
+    }
+    const id = (cur && !cur.cloud) ? cur.id : (Date.now().toString(36) + Math.random().toString(36).slice(2, 7));
+    const entry = saveLocal(id, title, data);
+    if (!entry) return status("Couldn't save the draft: this phone's storage is full.", true);
+    draftIds[current] = {id, cloud: false}; btn.textContent = "Save draft";
+    status(isCloud() ? "No signal, so it's saved on this phone only for now. Tap Save draft again when you have signal to share it with other phones."
+      : "Saved as a draft on this phone (" + whenSaved(entry.savedAt) + "). Open it any time from Drafts at the top of this form.");
+    renderDraftInbox(true);
+  } finally { btn.disabled = false; }
 }
 function dropCurrentDraft(){
-  if (!(FORMS[current].drafts && draftIds[current])) return;
-  putDrafts(current, draftsOf(current).filter(d => d.id !== draftIds[current])); draftIds[current] = null;
+  const cur = FORMS[current].drafts && draftIds[current]; if (!cur) return;
+  if (cur.cloud){
+    H().drafts.del(cur.id).catch(err => { if (err.offline){ try{ const a = JSON.parse(localStorage.getItem(PENDING_DEL) || "[]"); a.push(cur.id); localStorage.setItem(PENDING_DEL, JSON.stringify(a)); }catch(e){} } });
+    delete cloudCache[current];
+  } else putDrafts(current, draftsOf(current).filter(d => d.id !== cur.id));
+  draftIds[current] = null;
 }
-function renderDraftInbox(){
-  const host = document.querySelector("#generic-extra"), form = FORMS[current];
+async function renderDraftInbox(force){
+  const host = document.querySelector("#generic-extra"), form = FORMS[current], key = current;
   if (!host || !form || !form.drafts) return;
-  const list = draftsOf(current), open = draftIds[current];
-  host.innerHTML = list.length ? `<div class="inbox"><h2>Drafts on this phone (${list.length})</h2>` +
-    list.map(d => `<div class="inc" style="display:flex;justify-content:space-between;gap:10px;align-items:center"><button type="button" class="btn-ghost" data-draft="${d.id}" style="text-align:left;flex:1;min-width:0"><b>${esc(d.title)}</b><span class="meta" style="display:block">${open === d.id ? "Open below · " : ""}Saved ${esc(whenSaved(d.savedAt))}</span></button><span data-draftdelwrap="${d.id}"><button type="button" class="btn-small btn-ghost" data-draftdel="${d.id}">Delete</button></span></div>`).join("") +
+  const local = draftsOf(key).map(d => ({id: d.id, title: d.title, at: d.savedAt, cloud: false}));
+  let shared = [], note = "";
+  if (isCloud()){
+    const c = cloudCache[key];
+    if (force || !c || Date.now() - c.at > 30000){
+      await retryDeletes();
+      try{ cloudCache[key] = {at: Date.now(), list: (await H().drafts.list(key)) || []}; }
+      catch(err){ cloudCache[key] = {at: Date.now(), list: c ? c.list : [], error: err.offline ? "No signal, so shared drafts can't be shown right now." : err.message}; }
+      if (current !== key) return;
+    }
+    shared = cloudCache[key].list.map(d => ({id: d.id, title: d.title, at: d.updated_at, cloud: true}));
+    note = cloudCache[key].error || "";
+  }
+  const list = shared.concat(local), open = draftIds[key];
+  host.innerHTML = (list.length || note) ? `<div class="inbox"><h2>Drafts${isCloud() ? "" : " on this phone"} (${list.length})</h2>` + (note ? `<p class="hint">${esc(note)}</p>` : "") +
+    list.map(d => `<div class="inc" style="display:flex;justify-content:space-between;gap:10px;align-items:center"><button type="button" class="btn-ghost" data-draft="${d.id}" data-cloud="${d.cloud ? 1 : ""}" style="text-align:left;flex:1;min-width:0"><b>${esc(d.title)}</b><span class="meta" style="display:block">${open && open.id === d.id ? "Open below · " : ""}${isCloud() ? (d.cloud ? "Shared · " : "On this phone only · ") : ""}Saved ${esc(whenSaved(d.at))}</span></button><span data-draftdelwrap="${d.id}"><button type="button" class="btn-small btn-ghost" data-draftdel="${d.id}" data-cloud="${d.cloud ? 1 : ""}">Delete</button></span></div>`).join("") +
     `<span class="hint">Tap a draft to carry on with it. To start a new one, fill in the form below.</span></div>` : "";
 }
 
@@ -1352,9 +1404,17 @@ function bind(){
   });
   document.addEventListener("click", e => {
     const t = e.target.closest("[data-draft],[data-draftdel],[data-draftdelyes]"); if (!t || !current) return;
-    if (t.dataset.draft){ const d = draftsOf(current).find(x => x.id === t.dataset.draft); if (d){ window.NZCS_FORMS_ENGINE.openWith(current, d.values, {draftId: d.id}); window.scrollTo(0, 0); } return; }
-    if (t.dataset.draftdel){ t.closest("[data-draftdelwrap]").innerHTML = `<span class="confirm">Delete this draft? <button type="button" class="btn-small btn-danger" data-draftdelyes="${t.dataset.draftdel}">Delete</button></span>`; return; }
-    if (t.dataset.draftdelyes){ putDrafts(current, draftsOf(current).filter(x => x.id !== t.dataset.draftdelyes)); if (draftIds[current] === t.dataset.draftdelyes) draftIds[current] = null; renderDraftInbox(); }
+    if (t.dataset.draft){
+      if (t.dataset.cloud){ const key = current; t.disabled = true;
+        H().drafts.get(t.dataset.draft).then(d => { if (current === key){ window.NZCS_FORMS_ENGINE.openWith(key, d.data, {draftId: d.id, cloud: true}); window.scrollTo(0, 0); } })
+          .catch(err => { t.disabled = false; delete cloudCache[key]; status(err.offline ? "No signal, so that shared draft can't be opened right now." : err.message, true); renderDraftInbox(true); });
+        return; }
+      const d = draftsOf(current).find(x => x.id === t.dataset.draft); if (d){ window.NZCS_FORMS_ENGINE.openWith(current, d.values, {draftId: d.id}); window.scrollTo(0, 0); } return; }
+    if (t.dataset.draftdel){ t.closest("[data-draftdelwrap]").innerHTML = `<span class="confirm">Delete this draft${t.dataset.cloud ? " for everyone" : ""}? <button type="button" class="btn-small btn-danger" data-draftdelyes="${t.dataset.draftdel}" data-cloud="${t.dataset.cloud || ""}">Delete</button></span>`; return; }
+    if (t.dataset.draftdelyes){ const id = t.dataset.draftdelyes, key = current;
+      if (draftIds[key] && draftIds[key].id === id) draftIds[key] = null;
+      if (t.dataset.cloud){ H().drafts.del(id).then(() => { delete cloudCache[key]; renderDraftInbox(true); }).catch(err => status(err.offline ? "No signal, so it can't be deleted right now." : err.message, true)); return; }
+      putDrafts(key, draftsOf(key).filter(x => x.id !== id)); renderDraftInbox(); }
   });
   document.addEventListener("click", e => { document.querySelectorAll("#generic-body details.dd[open]").forEach(dd => { if (!dd.contains(e.target)) dd.open = false; }); });
   window.addEventListener("resize", () => { if (current) { clearTimeout(bind.t); bind.t = setTimeout(initSigs, 150); } });
@@ -1634,14 +1694,15 @@ function download(){
 window.NZCS_FORMS_ENGINE = {
   forms: FORMS,
   // A form that was already sent starts fresh when opened again, so the next person never sees it.
-  open(key){ current = key; if (!drafts[key] || drafts[key]._sent){ drafts[key] = blankValues(FORMS[key]); if (FORMS[key].drafts) draftIds[key] = null; } rerenderIfShapeChanged.last = null; render(); requestAnimationFrame(initSigs); },
+  /* the shared drafts list is fetched fresh each time the form is opened */
+  open(key){ current = key; delete cloudCache[key]; if (!drafts[key] || drafts[key]._sent){ drafts[key] = blankValues(FORMS[key]); if (FORMS[key].drafts) draftIds[key] = null; } rerenderIfShapeChanged.last = null; render(); requestAnimationFrame(initSigs); },
   // Open a form filled with answers from elsewhere (an incident being investigated)
-  openWith(key, filled, ctx){ current = key; if (FORMS[key].drafts){ draftIds[key] = (ctx && ctx.draftId) || null; ctx = null; } invContext = ctx || null; drafts[key] = Object.assign(blankValues(FORMS[key]), filled || {}); rerenderIfShapeChanged.last = null; render(); requestAnimationFrame(initSigs);
+  openWith(key, filled, ctx){ current = key; if (FORMS[key].drafts){ draftIds[key] = ctx && ctx.draftId ? {id: ctx.draftId, cloud: !!ctx.cloud} : null; ctx = null; } invContext = ctx || null; drafts[key] = Object.assign(blankValues(FORMS[key]), filled || {}); rerenderIfShapeChanged.last = null; render(); requestAnimationFrame(initSigs);
     // A saved job sheet keeps the GPS but not the map picture: draw it again.
     FORMS[key].sections.forEach(sec => sec.fields.forEach(f => { const L = drafts[key][f.id]; if (f.type === "location" && L && L.lat && !L.map) makeMap(L.lat, L.lng).then(img => { if (img && current === key){ L.map = img; render(); } }); }));
   },
   sheetContext: () => invContext,
-  draftCount: key => FORMS[key] && FORMS[key].drafts ? draftsOf(key).length : 0,
+  draftCount: key => FORMS[key] && FORMS[key].drafts ? draftsOf(key).length + ((cloudCache[key] && cloudCache[key].list.length) || 0) : 0,
   // Called when the app comes back after 5+ minutes in the background: clear an already-sent form left on screen.
   clearIfSent(){ if (current && drafts[current] && drafts[current]._sent) clearAndExit(); },
   showMessage(html){ $("#generic-body").innerHTML = html; },

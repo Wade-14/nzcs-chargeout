@@ -1693,6 +1693,13 @@ window.NZCS_HOOKS = {
   deleteIncident: async id => { await api("DELETE", `/api/incidents/${id}`); loadIncidents(); },
   saveJobSheet: async (id, client, data) => { const r = id ? await api("PUT", `/api/jobsheets/${id}`, {client, data}) : await api("POST", "/api/jobsheets", {client, data}); loadSheets(); return r.id || id; },
   deleteJobSheet: async id => { await api("DELETE", `/api/jobsheets/${id}`); loadSheets(); },
+  // Shared drafts (Landowner Access Agreements)
+  drafts: {
+    list: async form => (await api("GET", `/api/drafts?form=${encodeURIComponent(form)}`)).drafts,
+    get: async id => (await api("GET", `/api/drafts/${id}`)).draft,
+    save: async (form, id, title, data) => id ? (await api("PUT", `/api/drafts/${id}`, {title, data}), id) : (await api("POST", "/api/drafts", {form, title, data})).id,
+    del: id => api("DELETE", `/api/drafts/${id}`),
+  },
 };
 
 /* ---------- incident alerts (Web Push) ---------- */
