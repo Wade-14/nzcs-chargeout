@@ -131,6 +131,7 @@ const FORMS = {
     staffField: "staff",
     hash: "#kill-sheet",
     drafts: true,   // filled in over 5–6 hours (Wade, 07-12-2026)
+    draftTitle: v => (v.property || "").trim() || "Kill sheet (block not named yet)",   // the forestry block / property
     title: "Kill Sheet",
     pdfTitle: "NZCS Ungulate Control Kill Sheet",
     blurb: "Shooting and counting: animals seen and shot, rifles used, time on the block.",
@@ -612,6 +613,8 @@ const disc = id => v => v[id] === "Discussed";
 FORMS.access = {
   hash: "#access-agreement",
   drafts: true,   // pre-filled at the office, finished with the landowner (Wade, 07-12-2026); the Non-PCA copy inherits it
+  // Draft name: PCA (or property) name – landowner / farmer's name
+  draftTitle: v => [(v.pca || "").trim(), (v.signee || v.ownerName || "").trim()].filter(Boolean).join(" – ") || "Access agreement (no names yet)",
   title: "Landowner Access Agreement for PCA Properties",
   pdfTitle: "NZCS Landowner Access Agreement",
   blurb: "Landowner permission for biosecurity work on a PCA property, with activities discussed and signature.",
@@ -1124,7 +1127,7 @@ function saveDraft(btn){
   delete data._sent;
   form.sections.forEach(sec => sec.fields.forEach(f => { if (f.type === "location" && data[f.id]) data[f.id].map = null; }));
   const list = draftsOf(current), id = draftIds[current] || (Date.now().toString(36) + Math.random().toString(36).slice(2, 7));
-  const entry = {id, title: purposeOf(form, v) || form.title, savedAt: new Date().toISOString(), values: data};
+  const entry = {id, title: (form.draftTitle ? form.draftTitle(v) : purposeOf(form, v)) || form.title, savedAt: new Date().toISOString(), values: data};
   const i = list.findIndex(d => d.id === id); if (i >= 0) list.splice(i, 1);
   list.unshift(entry);
   if (!putDrafts(current, list)) return status("Couldn't save the draft: this phone's storage is full.", true);
