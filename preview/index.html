@@ -284,6 +284,12 @@ body.view-generic .home,body.view-generic .layout,body.view-generic .bar,body.lo
 .check-item[aria-pressed="true"] .box::after{content:"";width:6px;height:12px;border:solid var(--forest-ink);border-width:0 3px 3px 0;transform:translateY(-2px) rotate(45deg)}
 .derived-val{font-size:17px;color:var(--forest)}
 .derived-val.warn{color:var(--danger)}
+.derived-val{white-space:pre-line}
+.derived-val.danger{color:var(--danger)}
+.derived-val.amber{color:var(--amber)}
+.chips.pf{flex-wrap:nowrap}
+.chips.pf .chip{flex:1 1 0;min-height:52px;font-size:17px;font-weight:600}
+.sendbox .btn-hivis{min-width:140px;font-size:18px}
 .loc-map{width:100%;max-width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
 .menu-btn{width:44px;padding:0}
 .menu-btn svg{width:22px;height:22px}
@@ -305,7 +311,7 @@ body.drawer-open .drawer-shade{opacity:1;pointer-events:auto}
 </style>
 </head>
 <body class="locked view-home">
-<div class="sendbox" id="sendbox" hidden role="dialog" aria-modal="true" aria-live="assertive"><div class="sendbox-card"><div class="sendbox-icon" id="sendbox-icon"></div><b class="sendbox-title" id="sendbox-title"></b><span class="sendbox-sub" id="sendbox-sub"></span><button type="button" class="btn-primary" id="sendbox-ok" hidden>OK</button><button type="button" class="btn-small btn-ghost" id="sendbox-keep" hidden>Keep it open</button></div></div>
+<div class="sendbox" id="sendbox" hidden role="dialog" aria-modal="true" aria-live="assertive"><div class="sendbox-card"><div class="sendbox-icon" id="sendbox-icon"></div><b class="sendbox-title" id="sendbox-title"></b><span class="sendbox-sub" id="sendbox-sub"></span><button type="button" class="btn-hivis" id="sendbox-extra" hidden></button><button type="button" class="btn-primary" id="sendbox-ok" hidden>OK</button><button type="button" class="btn-small btn-ghost" id="sendbox-keep" hidden>Keep it open</button></div></div>
 
 <div class="gate" id="gate">
   <form class="gate-card" id="gate-form" autocomplete="off">
@@ -573,21 +579,24 @@ async function emailPdf(file, to, subject, text, who){ return api("POST", "/api/
 const SB_ICON = {sending:"", sent:"✓", outbox:"!", fail:"✕"};
 // After a send, the main button is "Clear form and exit" (Wade, 27-11-2026: staff were closing the app with the
 // sent form still on screen for the next person). `clear` is the function that wipes the form and goes home.
-let sbClear = null;
+let sbClear = null, sbExtra = null;
 window.NZCS_SENDBOX = {
-  show(state, title, sub, clear){
+  // extra = {label, fn}: another button above OK (Firearm check: "Check another firearm")
+  show(state, title, sub, clear, extra){
     const box = $("#sendbox"); box.className = "sendbox " + state; box.hidden = false;
     $("#sendbox-icon").textContent = SB_ICON[state] || ""; $("#sendbox-title").textContent = title; $("#sendbox-sub").textContent = sub || "";
     sbClear = clear || null;
     const ok = $("#sendbox-ok"); ok.hidden = state === "sending"; ok.textContent = sbClear ? "Clear form and exit" : "OK";
     $("#sendbox-keep").hidden = !sbClear;
+    sbExtra = state === "sending" ? null : (extra || null); const x = $("#sendbox-extra"); x.hidden = !sbExtra; x.textContent = sbExtra ? sbExtra.label : "";
     if (state !== "sending") ok.focus();
   },
   close(){ $("#sendbox").hidden = true; },
 };
 const SB = (...a) => window.NZCS_SENDBOX.show(...a);
 $("#sendbox-ok").addEventListener("click", () => { window.NZCS_SENDBOX.close(); const f = sbClear; sbClear = null; if (f) f(); });
-$("#sendbox-keep").addEventListener("click", () => { sbClear = null; window.NZCS_SENDBOX.close(); });
+$("#sendbox-keep").addEventListener("click", () => { sbClear = null; sbExtra = null; window.NZCS_SENDBOX.close(); });
+$("#sendbox-extra").addEventListener("click", () => { window.NZCS_SENDBOX.close(); const x = sbExtra; sbExtra = null; sbClear = null; if (x) x.fn(); });
 const SB_OUTBOX = "It will send by itself next time the app is open with signal. You can carry on.";
 // A finished Charge Out that has been emailed (or put in the Outbox) is cleared and the app goes back to the folder.
 let finishedSent = false;
@@ -1525,7 +1534,7 @@ const FOLDERS = [
    icon:'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 3h6v3H9z"/><path d="M8.5 10.5h7M8.5 14h7M8.5 17.5h4"/>'},
   {id:"jobs", title:"Job Records", blurb:"Spray diaries, kill sheets and poison use records.", forms:["spray","kill","poison"],
    icon:'<path d="M4 6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M8 12h8M8 15.5h5"/>'},
-  {id:"safety", title:"Health & Safety Forms", blurb:"Toolbox meetings, hazard and incident reports, visitor inductions, training records.", forms:["toolbox","hazard","incident","visitor","training"],
+  {id:"safety", title:"Health & Safety Forms", blurb:"Toolbox meetings, hazard and incident reports, visitor inductions, training records, firearm checks.", forms:["toolbox","hazard","incident","visitor","training","firearm"],
    icon:'<path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/>'},
   {id:"vehicles", title:"Vehicle & Equipment Checks", blurb:"Vehicle, trailer and quad / LUV pre-start checks.", forms:["vehicle","quad","trailer"],
    icon:'<path d="M3 15V9l2-4h9l3 4h3a1 1 0 0 1 1 1v5"/><path d="M3 15h18"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/>'},

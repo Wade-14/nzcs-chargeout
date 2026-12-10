@@ -861,6 +861,185 @@ FORMS.jobSheet = {
   ],
 };
 
+/* ---------- Firearm Monthly Check (Wade's spec, 11-12-2026) ----------
+   One form = one firearm. Every check is Pass / Fail / N/A; a Fail asks what's wrong (required) and an optional photo.
+   ★ items are critical: a Fail on any of them means the firearm can only be taken out of service.
+   Nothing past the first check shows until the firearm is checked unloaded and safe.
+   The checker's name, licence number and expiry are remembered on the phone, and each firearm sent is kept
+   in a "saved firearms" list on the phone (with its last check date) so next month it can be picked. */
+const FA_ME = "nzcs.firearm.checker", FA_LIST = "nzcs.firearm.saved";
+const faRead = k => { try{ return JSON.parse(localStorage.getItem(k) || "null"); }catch(e){ return null; } };
+const faWrite = (k, x) => { try{ localStorage.setItem(k, JSON.stringify(x)); }catch(e){} };
+const addMonth = iso => { if (!iso) return ""; const [y, m, d] = iso.split("-").map(Number); const last = new Date(y, m + 1, 0).getDate(); return `${m === 12 ? y + 1 : y}-${pad2(m === 12 ? 1 : m + 1)}-${pad2(Math.min(d, last))}`; };
+const daysBetween = (a, b) => Math.round((new Date(b + "T12:00") - new Date(a + "T12:00")) / 86400000);
+const faUnlocked = v => v.unloaded === "Pass";
+const faHas = (...gear) => v => gear.some(g => (v.fitted || []).includes(g));
+const faName = v => `${[v.make, v.model].map(x => String(x || "").trim()).filter(Boolean).join(" ") || "Firearm"} (${String(v.assetId || "").trim() || "no asset ID"})`;
+const faKey = v => { const a = String(v.assetId || "").trim(); return a && a.toLowerCase() !== "none" ? a : String(v.serial || "").trim(); };
+// A Pass / Fail / N/A check: the buttons, then "What's wrong?" and a photo when it fails.
+const PFNA = ["Pass", "Fail", "N/A"];
+const faGate = show => show ? (v => faUnlocked(v) && show(v)) : faUnlocked;
+const pf = (id, name, hint, o) => { o = o || {}; const show = faGate(o.show), fail = v => show(v) && v[id] === "Fail";
+  return [
+    { id, type:"choice", pf:true, crit:!!o.crit, options:o.options || PFNA, alertIf:"Fail", label:(o.crit ? "★ " : "") + name, hint, required:true, showIf:show },
+    { id: id + "Note", type:"textarea", label:"What's wrong?", required:true, showIf:fail },
+    { id: id + "Photo", type:"photos", label:"Photo of the fault (optional)", item:(o.crit ? "★ " : "") + name, showIf:fail },
+  ]; };
+const faLockNote = { type:"notice", text:"Check the firearm is unloaded and safe first (the first check under Condition checks). The rest of the form opens once that's Pass.", showIf:v => !faUnlocked(v) };
+const faVisible = (f, v) => !f.showIf || f.showIf(v);
+const faChecks = () => FORMS.firearm.sections.flatMap(s => s.fields).filter(f => f.pf);
+const faFails = v => faChecks().filter(f => faVisible(f, v) && v[f.id] === "Fail");
+const faAnyFail = v => faUnlocked(v) && faFails(v).length > 0;
+const faOut = v => faUnlocked(v) && v.outcome === "Taken out of service";
+const FA_OUTCOMES = ["Cleared for use", "Cleared – minor issues noted", "Taken out of service"];
+function faAllowed(v){
+  const fails = faFails(v);
+  if (fails.some(f => f.crit)) return [FA_OUTCOMES[2]];
+  if (fails.length) return FA_OUTCOMES.slice(1);
+  return FA_OUTCOMES;
+}
+function licenceStatus(expiry, checkDate){
+  if (!expiry) return "";
+  const days = daysBetween(checkDate || todayISO(), expiry);
+  return days < 0 ? "expired" : days <= 60 ? "soon" : "ok";
+}
+const faSaved = () => (faRead(FA_LIST) || []).slice().sort((a, b) => a.key.localeCompare(b.key, undefined, {numeric:true}));
+const faOverdue = e => !!e.lastCheck && daysBetween(e.lastCheck, todayISO()) > 35;
+const faPickLabel = e => `${e.key} – ${[e.make, e.model].filter(Boolean).join(" ")}${e.calibre ? " (" + e.calibre + ")" : ""} · checked ${dmy(e.lastCheck)}${faOverdue(e) ? " · OVERDUE" : ""}`;
+const FA_FIREARM = ["assetId", "type", "typeOther", "make", "model", "calibre", "serial", "usedBy", "fitted"];
+FORMS.firearm = {
+  staffField: "checkedBy",
+  hash: "#firearm-monthly-check",
+  title: "Firearm Monthly Check",
+  pdfTitle: "NZCS Firearm Monthly Check",
+  blurb: "Monthly check of one firearm, and after any drop, fault or repair: condition, ammunition and storage.",
+  sendTo: ["team@nzconservation.nz", "operations@nzconservation.nz"],
+  sendToLabel: "Wade and Gareth",
+  icon: '<circle cx="12" cy="12" r="7"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><path d="M9.5 12l1.8 1.8L15 10"/>',
+  drafts: true,   // kept on the phone, so a half-done check survives closing the app
+  draftTitle: v => (v.make || v.model || v.assetId) ? faName(v) : "Firearm check (firearm not filled in yet)",
+  titleFrom: v => `${faName(v)} ${dmy(v.date)}`,
+  // Spec: email subject (and the Sent forms line) and the PDF file name have their own format
+  subject: v => `Firearm check – ${faName(v)} – ${v.outcome || "no outcome"}`,
+  fileName: v => `Firearm-Check_${(faKey(v) || "no-ID").replace(/\s+/g, "-")}_${v.date || todayISO()}`,
+  pdf: v => firearmPDF(v),
+  another: "Check another firearm",
+  // "Check another firearm" keeps the checker (section 1) and the storage answers (section 5)
+  carry: v => { const keep = {}; [0, 4].forEach(i => FORMS.firearm.sections[i].fields.forEach(f => { if (f.id) keep[f.id] = JSON.parse(JSON.stringify(v[f.id])); })); return keep; },
+  prefill: v => { const me = faRead(FA_ME); if (me){ v.checkedBy = me.checkedBy || ""; v.licenceNo = me.licenceNo || ""; v.licenceExpiry = me.licenceExpiry || ""; } },
+  check: v => {
+    if (!faUnlocked(v)) return {msg:"Check the firearm is unloaded and safe first.", el:"#g-unloaded"};
+    if (licenceStatus(v.licenceExpiry, v.date) === "expired") return {msg:"Your licence has expired. A current licence holder needs to do this check.", el:"#g-licenceExpiry"};
+    return null;
+  },
+  onInput: (v, key) => {
+    if (key === "nextDue") v._nextEdited = true;
+    if (key === "date" && !v._nextEdited){ v.nextDue = addMonth(v.date); const el = document.querySelector("#g-nextDue"); if (el) el.value = v.nextDue; }
+    if (key === "pick"){ const e = faSaved().find(x => faPickLabel(x) === v.pick); if (e){ FA_FIREARM.forEach(k => { v[k] = k === "fitted" ? (e.fitted || []).slice() : (e[k] || ""); }); return true; } }
+    return false;
+  },
+  afterSend: v => {
+    faWrite(FA_ME, {checkedBy: v.checkedBy, licenceNo: v.licenceNo, licenceExpiry: v.licenceExpiry});
+    const key = faKey(v); if (!key) return;
+    const list = (faRead(FA_LIST) || []).filter(e => e.key.toLowerCase() !== key.toLowerCase()), e = {key, lastCheck: v.date, outcome: v.outcome};
+    FA_FIREARM.forEach(k => { e[k] = k === "fitted" ? (v.fitted || []).slice() : v[k]; });
+    list.push(e); faWrite(FA_LIST, list);
+  },
+  sections: [
+    { title: "Check details", fields: [
+      { id:"date", type:"date", label:"Date of check", today:true, required:true },
+      { id:"keptAt", type:"text", label:"Where the firearm is kept", placeholder:"Yard safe, vehicle lockbox…", required:true },
+      { id:"checkedBy", type:"text", label:"Checked by", placeholder:"Your name", required:true },
+      { id:"role", type:"choice", label:"Role", options:["Firearm user","Supervisor","Other"], required:true },
+      { id:"roleOther", type:"text", label:"What role?", showIf:v => v.role === "Other" },
+      { id:"licenceNo", type:"text", label:"Firearms licence number", required:true },
+      { id:"licenceExpiry", type:"date", label:"Licence expiry date", required:true },
+      { type:"derived", label:"Licence", compute:v => { const s = licenceStatus(v.licenceExpiry, v.date);
+          return s === "expired" ? "Your licence has expired. A current licence holder needs to do this check." : s === "soon" ? `Your licence expires on ${dmy(v.licenceExpiry)}. Book your renewal.` : ""; },
+        toneFor:v => licenceStatus(v.licenceExpiry, v.date) === "expired" ? "danger" : "amber" },
+      { id:"endorsements", type:"multi", label:"Endorsements held", options:["None","Animal and biosecurity control","Other"] },
+      { type:"notice", text:"Your name and licence details are remembered on this phone for next time." },
+    ]},
+    { title: "Firearm details", fields: [
+      { id:"pick", type:"select", label:"Pick a saved firearm (fills in the details below)", noPdf:true, optionsFor:() => faSaved().map(faPickLabel), showIf:() => faSaved().length > 0 },
+      { type:"derived", label:"Overdue for a check (more than 35 days)", compute:() => faSaved().filter(faOverdue).map(e => `${e.key} – ${[e.make, e.model].filter(Boolean).join(" ")}, last checked ${dmy(e.lastCheck)}`).join("\n"), toneFor:() => "amber" },
+      { id:"assetId", type:"text", label:"Asset ID / NZCS number", placeholder:"Type none if it has no asset number", required:true },
+      { id:"type", type:"choice", label:"Firearm type", options:["Centrefire bolt action","Rimfire","Semi-automatic","Lever action","Shotgun","Other"], required:true },
+      { id:"typeOther", type:"text", label:"What type?", showIf:v => v.type === "Other" },
+      { id:"make", type:"text", label:"Make", required:true },
+      { id:"model", type:"text", label:"Model", required:true },
+      { id:"calibre", type:"text", label:"Calibre / gauge", placeholder:".223 Rem, .17 HMR, 12 gauge", required:true },
+      { id:"serial", type:"text", label:"Serial number", required:true },
+      { id:"usedBy", type:"text", label:"Usually used by" },
+      { id:"fitted", type:"multi", label:"Fitted with", options:["Scope","Moderator","Thermal or night vision","Torch or IR","Bipod","Sling"] },
+      { id:"photos", type:"photos", label:"Photo of firearm and serial number (optional)", item:"Firearm and serial number" },
+    ]},
+    { title: "Condition checks", fields: [
+      { type:"notice", text:"★ = critical. A Fail on any ★ check means the firearm can't be cleared for use." },
+      { id:"unloaded", type:"choice", pf:true, crit:true, options:["Pass"], label:"★ Unloaded and safe", hint:"Chamber and magazine checked clear before starting.", required:true },
+      faLockNote,
+      ...pf("barrel", "Barrel and bore", "Clear of obstructions, no bulges, cracks, heavy rust or pitting; muzzle undamaged.", {crit:true}),
+      ...pf("action", "Action and bolt", "Opens, closes and locks up properly; no cracks or heavy wear.", {crit:true}),
+      ...pf("safetyCatch", "Safety catch", "Engages fully and stops the trigger releasing (tested unloaded).", {crit:true}),
+      ...pf("trigger", "Trigger", "Works cleanly, no creep or slip, not modified.", {crit:true}),
+      ...pf("firingPin", "Firing pin and bolt face", "Clean and undamaged."),
+      ...pf("magazine", "Magazine", "Feeds, spring and follower OK, latch holds."),
+      ...pf("stock", "Stock and fore-end", "No cracks or splits, action screws tight."),
+      ...pf("scope", "Scope or sights", "Lenses clear, adjustments work.", {show:faHas("Scope")}),
+      ...pf("mounts", "Scope mounts and rings", "Tight, no movement.", {show:faHas("Scope")}),
+      ...pf("moderator", "Moderator", "Screwed on tight, no damage or signs of baffle strike, cleaned and dried.", {show:faHas("Moderator")}),
+      ...pf("thermal", "Thermal, night vision or torch", "Mounts secure, unit working, batteries charged.", {show:faHas("Thermal or night vision", "Torch or IR")}),
+      ...pf("sling", "Sling, swivels and bipod", "Secure, no fraying or damage.", {show:faHas("Sling", "Bipod")}),
+      ...pf("functionCheck", "Function check (unloaded)", "Action cycles, safety works, extracts and ejects. Use snap caps or dummy rounds if you have them.", {crit:true}),
+      { id:"cleaned", type:"choice", options:YN, label:"Cleaned and lightly oiled at this check", required:true, showIf:faUnlocked },
+      { id:"cleanedNote", type:"textarea", label:"Why not?", required:true, showIf:v => faUnlocked(v) && v.cleaned === "No" },
+      { id:"lastZero", type:"date", label:"Last zero or sight-in date", showIf:faUnlocked },
+    ]},
+    { title: "Ammunition", fields: [
+      faLockNote,
+      ...pf("ammoMatch", "Matches the calibre, in labelled boxes", "Ammunition matches this firearm's calibre and is in labelled boxes."),
+      ...pf("ammoCond", "Ammunition in good condition", "No corrosion, dents, loose bullets or damp."),
+      { id:"ammoType", type:"text", label:"Ammunition type", showIf:faUnlocked },
+      { id:"rounds", type:"number", label:"Rounds on hand", showIf:faUnlocked },
+    ]},
+    { title: "Storage and transport", fields: [
+      faLockNote,
+      ...pf("safeLocked", "Safe or cabinet locked and fixed", "Locked, and securely fixed to the building.", {crit:true}),
+      ...pf("ammoSeparate", "Ammunition stored separately", "In its own locked container, with a different key or code.", {crit:true}),
+      ...pf("keys", "Keys and codes", "Held only by licence holders, and kept away from the safe."),
+      ...pf("safeCond", "Safe or cabinet in good condition", "Locks, hinges and fixings."),
+      ...pf("lockbox", "Vehicle lockbox or transport case", "Locks work, firearm can be kept out of sight, ammunition carried separately. N/A if not used."),
+      ...pf("transport", "Transport practice", "Unloaded in the vehicle, bolt removed where easy, nothing left in a vehicle overnight or unattended."),
+      { id:"registry", type:"choice", options:["Yes","No","Not sure"], label:"Registry details up to date (address and firearm)", required:true, showIf:faUnlocked },
+      { type:"notice", text:"Let the office know so the registry details can be updated.", showIf:v => faUnlocked(v) && ["No","Not sure"].includes(v.registry) },
+    ]},
+    { title: "Faults and action", fields: [
+      faLockNote,
+      { type:"notice", text:"No faults found.", showIf:v => faUnlocked(v) && !faAnyFail(v) },
+      { type:"derived", label:"Faults found", compute:v => faAnyFail(v) ? faFails(v).map(f => `${f.label}: ${String(v[f.id + "Note"] || "").trim() || "(say what's wrong)"}`).join("\n") : "", toneFor:() => "danger" },
+      { id:"actionTaken", type:"textarea", label:"Action taken", required:true, showIf:faAnyFail },
+      { id:"gunsmith", type:"choice", options:YN, label:"Gunsmith repair needed?", required:true, showIf:faAnyFail },
+      { id:"reportedTo", type:"text", label:"Reported to", placeholder:"Supervisor's name", required:true, showIf:faAnyFail },
+      { id:"comments", type:"textarea", label:"General comments", showIf:faUnlocked },
+      { id:"extraPhotos", type:"photos", label:"Extra photos (optional)", item:"Extra photo", showIf:faUnlocked },
+    ]},
+    { title: "Outcome and sign-off", fields: [
+      faLockNote,
+      { id:"outcome", type:"choice", label:"Outcome", optionsFor:faAllowed, options:FA_OUTCOMES, required:true, showIf:faUnlocked },
+      { type:"derived", label:"Why only some outcomes", compute:v => { if (!faUnlocked(v)) return ""; const f = faFails(v);
+          return f.some(x => x.crit) ? "A ★ check failed, so it can only be taken out of service." : f.length ? "A check failed, so it can't be fully cleared." : ""; }, toneFor:() => "amber" },
+      { id:"lockedAt", type:"text", label:"Where it's locked away", required:true, showIf:faOut },
+      { id:"tagged", type:"checklist", label:"Do not use tag", options:['Tagged "Do not use"'], requireAll:true, okText:"Yes", errText:'Tag it "Do not use", then tick this.', required:true, showIf:faOut },
+      { id:"told", type:"text", label:"Who was told", required:true, showIf:faOut },
+      { id:"nextDue", type:"date", label:"Next check due", init:() => addMonth(todayISO()), required:true, showIf:faUnlocked },
+      { id:"checkerSig", type:"signatures", label:"Checker signature", noName:true, single:true, required:true, showIf:faUnlocked },
+      { id:"supervisor", type:"text", label:"Supervisor name", showIf:faUnlocked },
+      { type:"notice", text:"A supervisor's name and signature are recommended when the firearm is taken out of service.", showIf:faOut },
+      { id:"supervisorSig", type:"signatures", label:"Supervisor signature", noName:true, single:true, showIf:faUnlocked },
+    ]},
+  ],
+};
+
 window.NZCS_ONEOFF = FORMS;
 
 /* ---------------- State (memory only) ---------------- */
@@ -870,7 +1049,8 @@ const blankValues = form => {
   const v = {};
   form.sections.forEach(s => s.fields.forEach(f => {
     if (!f.id) return;
-    v[f.id] = f.type === "multi" || f.type === "people" || f.type === "photos" ? [] :
+    v[f.id] = f.init ? f.init() :
+              f.type === "multi" || f.type === "people" || f.type === "photos" ? [] :
               f.type === "signatures" ? [{name:"", sig:""}] :
               f.type === "mixes" ? [{product:"", ml:"", litres:"", unit:"mL"}] :
               f.type === "tally" ? {} :
@@ -881,6 +1061,7 @@ const blankValues = form => {
               f.type === "fixed" ? f.value :
               f.type === "date" && f.today ? todayISO() : "";
   }));
+  if (form.prefill) form.prefill(v);   // e.g. the firearm checker's details remembered on this phone
   return v;
 };
 const values = () => drafts[current];
@@ -891,6 +1072,7 @@ const isStarted = key => {
 };
 
 const tallyCols = (f, v) => f.columnsFor ? f.columnsFor(v) : f.columns;
+const optsOf = (f, v) => f.optionsFor ? f.optionsFor(v) : f.options;
 
 /* ---------------- Mix rates (mL of concentrate in litres of water -> mL/L) ---------------- */
 const num = v => { const x = parseFloat(String(v).replace(",", ".")); return isFinite(x) ? x : NaN; };
@@ -923,7 +1105,7 @@ function peopleList(form){ return Array.from(new Set(STAFF().concat(form.extraPe
 function fieldHTML(form, f, v){
   const id = f.id ? `g-${f.id}` : "";
   const req = f.required ? ` <span class="hint">(required)</span>` : "";
-  const err = f.id ? `<span class="err" id="${id}-err" hidden>${f.type === "signatures" ? "Add at least one signature." : f.requireAll ? "Tick every statement to accept them." : "This one is needed."}</span>` : "";
+  const err = f.id ? `<span class="err" id="${id}-err" hidden>${f.errText ? esc(f.errText) : f.type === "signatures" ? "Add at least one signature." : f.requireAll ? "Tick every statement to accept them." : "This one is needed."}</span>` : "";
   switch (f.type){
     case "fixed":
       return `<div class="field"><span class="label">${esc(f.label)}</span><div class="fixed-val">${esc(f.value)}</div></div>`;
@@ -941,7 +1123,7 @@ function fieldHTML(form, f, v){
       return `<div class="field"><label for="${id}">${esc(f.label)}${req}</label><select id="${id}" data-g="${f.id}"><option value="">Pick a name</option>${names.map(nm => `<option ${v[f.id] === nm ? "selected" : ""}>${esc(nm)}</option>`).join("")}</select>${err}</div>`;
     }
     case "select":
-      return `<div class="field"><label for="${id}">${esc(f.label)}${req}</label><select id="${id}" data-g="${f.id}"><option value="">Pick one</option>${f.options.map(o => `<option ${v[f.id] === o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>${err}</div>`;
+      return `<div class="field"><label for="${id}">${esc(f.label)}${req}</label><select id="${id}" data-g="${f.id}"><option value="">Pick one</option>${optsOf(f, v).map(o => `<option ${v[f.id] === o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>${err}</div>`;
     case "checklist": {
       const ticked = v[f.id] || [];
       return `<div class="field"><span class="label">${esc(f.label)}</span><div class="checklist">` +
@@ -950,7 +1132,7 @@ function fieldHTML(form, f, v){
     }
     case "derived": {
       const txt = f.compute(v);
-      return `<div class="field derived" data-derived="${esc(f.label)}"${txt ? "" : " hidden"}><span class="label">${esc(f.label)}</span><b class="derived-val ${/overdue|due now/i.test(txt) ? "warn" : ""}">${esc(txt)}</b></div>`;
+      return `<div class="field derived" data-derived="${esc(f.label)}"${txt ? "" : " hidden"}><span class="label">${esc(f.label)}</span><b class="derived-val ${f.toneFor ? f.toneFor(v) : /overdue|due now/i.test(txt) ? "warn" : ""}">${esc(txt)}</b></div>`;
     }
     case "date":
     case "month":
@@ -967,8 +1149,8 @@ function fieldHTML(form, f, v){
     case "datetime":
       return `<div class="field"><label for="${id}">${esc(f.label)}${req}</label><input type="datetime-local" id="${id}" data-g="${f.id}" value="${esc(v[f.id])}">${err}</div>`;
     case "choice":
-      return `<div class="field"><span class="label">${esc(f.label)}${req}</span><div class="chips" role="group" aria-label="${esc(f.label)}">` +
-        f.options.map((o,i) => `<button type="button" class="chip${f.alertIf === o ? " alert" : ""}" id="${id}-${i}" data-gc="${f.id}" data-val="${esc(o)}" aria-pressed="${v[f.id] === o}">${esc(o)}</button>`).join("") + `</div>${err}</div>`;
+      return `<div class="field"><span class="label">${esc(f.label)}${req}</span>${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ""}<div class="chips${f.pf ? " pf" : ""}" role="group" aria-label="${esc(f.label)}">` +
+        optsOf(f, v).map((o,i) => `<button type="button" class="chip${f.alertIf === o ? " alert" : ""}" id="${id}-${i}" data-gc="${f.id}" data-val="${esc(o)}" aria-pressed="${v[f.id] === o}">${esc(o)}</button>`).join("") + `</div>${err}</div>`;
     case "multi":
       return `<div class="field"><span class="label">${esc(f.label)}${req} <span class="hint">Tick all that apply</span></span><div class="chips" role="group" aria-label="${esc(f.label)}">` +
         f.options.map((o,i) => `<button type="button" class="chip multi" id="${id}-${i}" data-gm="${f.id}" data-val="${esc(o)}" aria-pressed="${(v[f.id]||[]).includes(o)}">${esc(o)}</button>`).join("") + `</div>${err}</div>`;
@@ -992,11 +1174,11 @@ function fieldHTML(form, f, v){
       const names = peopleList(form);
       return `<div class="field"><span class="label">${esc(f.label)}${req}</span><div class="sigs">` + list.map((s,i) => `
         <div class="sig-item">
-          <div class="sig-item-head">${f.freeName ? `<input type="text" id="${id}-${i}-other" data-gso="${f.id}" data-i="${i}" placeholder="Name of person signing" value="${esc(s.name)}" autocomplete="off">` : `<select id="${id}-${i}-name" data-gsn="${f.id}" data-i="${i}" aria-label="Who is signing"><option value="">Who is signing?</option>${names.map(nm => `<option ${s.name === nm ? "selected" : ""}>${esc(nm)}</option>`).join("")}<option value="__other" ${s.other || (s.name && !names.includes(s.name)) ? "selected" : ""}>Visitor / other</option></select>`}
+          <div class="sig-item-head">${f.noName ? `<span class="hint" style="flex:1">Sign below</span>` : f.freeName ? `<input type="text" id="${id}-${i}-other" data-gso="${f.id}" data-i="${i}" placeholder="Name of person signing" value="${esc(s.name)}" autocomplete="off">` : `<select id="${id}-${i}-name" data-gsn="${f.id}" data-i="${i}" aria-label="Who is signing"><option value="">Who is signing?</option>${names.map(nm => `<option ${s.name === nm ? "selected" : ""}>${esc(nm)}</option>`).join("")}<option value="__other" ${s.other || (s.name && !names.includes(s.name)) ? "selected" : ""}>Visitor / other</option></select>`}
             <button type="button" class="btn-small btn-ghost" data-sigclear="${i}" data-sigfield="${f.id}">Clear</button>${list.length > 1 ? `<button type="button" class="icon-btn" data-sigdel="${i}" data-sigfield="${f.id}" aria-label="Remove signature ${i+1}">×</button>` : ""}</div>
-          ${!f.freeName && (s.name && !names.includes(s.name) || s.other) ? `<input type="text" id="${id}-${i}-other" data-gso="${f.id}" data-i="${i}" placeholder="Visitor's name and company" value="${esc(names.includes(s.name) ? "" : s.name)}">` : ""}
+          ${!f.freeName && !f.noName && (s.name && !names.includes(s.name) || s.other) ? `<input type="text" id="${id}-${i}-other" data-gso="${f.id}" data-i="${i}" placeholder="Visitor's name and company" value="${esc(names.includes(s.name) ? "" : s.name)}">` : ""}
           <div class="sig-wrap small"><div class="sig-line"></div><canvas data-gsig="${f.id}" data-i="${i}"></canvas><div class="sig-hint" ${s.sig ? "hidden" : ""}>Sign here</div></div>
-        </div>`).join("") + `</div><button type="button" class="btn-small btn-ghost" data-sigadd="${f.id}" style="justify-self:start">+ Add signature</button>${err}</div>`;
+        </div>`).join("") + `</div>${f.single ? "" : `<button type="button" class="btn-small btn-ghost" data-sigadd="${f.id}" style="justify-self:start">+ Add signature</button>`}${err}</div>`;
     }
     case "productRows": {
       const list = v[f.id] || [];
@@ -1039,6 +1221,7 @@ const growBox = t => { t.style.height = "auto"; t.style.height = Math.max(t.scro
 document.addEventListener("input", e => { if (e.target.dataset && e.target.dataset.grow) growBox(e.target); });
 function render(){
   const form = FORMS[current], v = values(), host = $("#generic-body");
+  form.sections.forEach(s => s.fields.forEach(f => { if (f.optionsFor && v[f.id] && !optsOf(f, v).includes(v[f.id])) v[f.id] = ""; }));
   $("#generic-title").textContent = form.title;
   host.innerHTML = form.sections.map((s, si) => {
     const inner = s.locked ? lockedHTML(s, v) : s.fields.map(f => (f.showIf && !f.showIf(v)) ? "" : fieldHTML(form, f, v)).join("");
@@ -1268,7 +1451,7 @@ function sendHTML(form, after){
     <div class="btns"><span id="g-clear-wrap"><button type="button" class="btn-small btn-ghost" id="g-clear">Clear form and start again</button></span></div></div>`;
 }
 // Re-draw only when a question appears or disappears, so typing isn't interrupted.
-const shapeOf = () => FORMS[current].sections.map(s => s.fields.map(f => (!f.showIf || f.showIf(values()) ? 1 : 0) + (f.type === "tally" ? tallyCols(f, values()).join(",") : "")).join("")).join("|");
+const shapeOf = () => FORMS[current].sections.map(s => s.fields.map(f => (!f.showIf || f.showIf(values()) ? 1 : 0) + (f.type === "tally" ? tallyCols(f, values()).join(",") : "") + (f.optionsFor ? optsOf(f, values()).join(",") : "")).join("")).join("|");
 function rerenderIfShapeChanged(){
   if (shapeOf() !== rerenderIfShapeChanged.last){ const y = window.scrollY; render(); window.scrollTo(0, y); }
 }
@@ -1278,11 +1461,14 @@ function updateDerived(){
   form.sections.forEach(s => s.fields.filter(f => f.type === "derived").forEach(f => {
     const el = document.querySelector(`[data-derived="${CSS.escape(f.label)}"]`); if (!el) return;
     const txt = f.compute(v); el.hidden = !txt;
-    const b = el.querySelector(".derived-val"); b.textContent = txt; b.classList.toggle("warn", /overdue|due now/i.test(txt));
+    const b = el.querySelector(".derived-val"); b.textContent = txt;
+    if (f.toneFor) b.className = "derived-val " + f.toneFor(v); else b.classList.toggle("warn", /overdue|due now/i.test(txt));
   }));
 }
 // <select> fields fire "change", not always "input"
-document.addEventListener("change", e => { const t = e.target; if (t.matches && t.matches("#generic-body select[data-g]")){ const v = values(); if (v){ v[t.dataset.g] = t.value; const er = $(`#g-${t.dataset.g}-err`); if (er) er.hidden = true; rerenderIfShapeChanged(); } } });
+document.addEventListener("change", e => { const t = e.target; if (t.matches && t.matches("#generic-body select[data-g]")){ const v = values(); if (v){ v[t.dataset.g] = t.value; const er = $(`#g-${t.dataset.g}-err`); if (er) er.hidden = true; if (formHook(v, t.dataset.g)) return; rerenderIfShapeChanged(); } } });
+// A form's own reaction to an answer (Firearm check: picking a saved firearm, next check date). True = redraw.
+function formHook(v, key){ const form = FORMS[current]; if (form && form.onInput && form.onInput(v, key)){ const y = window.scrollY; rerenderIfShapeChanged.last = null; render(); window.scrollTo(0, y); return true; } return false; }
 
 /* ---------------- Signature pads ---------------- */
 function initSigs(){
@@ -1301,7 +1487,7 @@ function initSigs(){
       if (!drawing) return; drawing = false;
       const w = Math.min(500, c.width), h = Math.round(c.height * w / c.width), t = document.createElement("canvas"); t.width = w; t.height = h;
       t.getContext("2d").drawImage(c, 0, 0, w, h); item.sig = t.toDataURL("image/png");
-      const e = $("#g-signatures-err"); if (e) e.hidden = true;
+      const e = $(`#g-${c.dataset.gsig}-err`); if (e) e.hidden = true;
     };
   });
 }
@@ -1326,7 +1512,7 @@ function bind(){
   const host = $("#generic-body");
   host.addEventListener("input", e => {
     const t = e.target, v = values(); if (!v) return;
-    if (t.dataset.g){ v[t.dataset.g] = t.value; const er = $(`#g-${t.dataset.g}-err`); if (er) er.hidden = true; updateDerived(); }
+    if (t.dataset.g){ v[t.dataset.g] = t.value; const er = $(`#g-${t.dataset.g}-err`); if (er) er.hidden = true; updateDerived(); if (t.tagName !== "SELECT") formHook(v, t.dataset.g); }
     else if (t.dataset.gl){ v[t.dataset.gl].address = t.value; }
     else if (t.dataset.gso){ const s = v[t.dataset.gso][+t.dataset.i]; s.name = t.value; s.other = true; }
     else if (t.dataset.gr){ v[t.dataset.gr][+t.dataset.i][t.dataset.k] = t.value; const er = $(`#g-${t.dataset.gr}-err`); if (er) er.hidden = true; }
@@ -1396,6 +1582,7 @@ function bind(){
     if (t.id === "g-save-draft") return saveDraft(t);
     if (t.id === "g-sheet-done"){ window.NZCS_HOOKS.deleteJobSheet(invContext.sheetId).then(() => { invContext = null; $("#g-after").innerHTML = ""; status("Removed from Job sheets in progress."); }).catch(err => status(err.message, true)); return; }
     if (t.id === "g-share") return share();
+    if (t.id === "g-another") return anotherForm();
     if (t.id === "g-pdf") return download();
     if (t.id === "g-mail"){ e.preventDefault(); location.href = mailHref(); return; }
     if (t.id === "g-clear"){ $("#g-clear-wrap").innerHTML = `<span class="confirm">Clear everything on this form? <button type="button" class="btn-small btn-primary" id="g-clear-yes">Clear</button><button type="button" class="btn-small" id="g-clear-no">Keep</button></span>`; return; }
@@ -1492,6 +1679,9 @@ function validate(){
     else ok = String(v[f.id] || "").trim() !== "";
     if (!ok){ const er = $(`#g-${f.id}-err`); if (er) er.hidden = false; if (!first) first = er; }
   }));
+  validate.msg = "";
+  // A form's own rule that blocks sending (Firearm check: unloaded first, expired licence)
+  if (!first && form.check){ const r = form.check(v); if (r){ validate.msg = r.msg; const el = r.el && $(r.el); if (el) el.closest(".field").scrollIntoView({block:"center"}); return false; } }
   if (first) first.closest(".field").scrollIntoView({block:"center"});
   return !first;
 }
@@ -1512,6 +1702,7 @@ function answerText(f, v){
 }
 function buildPDF(){
   const form = FORMS[current], v = values();
+  if (form.pdf) return form.pdf(v);   // a form with its own PDF layout (Firearm check)
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({unit:"mm", format:"a4"});
   const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), M = 18, ink = [21,33,26];
@@ -1621,6 +1812,89 @@ function buildPDF(){
   }
   return {doc, title};
 }
+// Firearm Monthly Check PDF (spec): outcome banner, two short detail tables, each checklist as Item | Result | Comment
+// with Fails in red, faults and action, outcome and signatures, then photos two per row with their labels.
+function firearmPDF(v){
+  const form = FORMS.firearm, { jsPDF } = window.jspdf;
+  const doc = new jsPDF({unit:"mm", format:"a4"});
+  const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), M = 18, ink = [21,33,26], RED = [179,38,30], PINK = [251,228,226];
+  const crit = t => String(t || "").replace(/^★ (.*)$/, "$1 (critical)");   // the PDF font has no ★
+  const base = {theme:"grid", margin:{left:M,right:M, bottom:16}, styles:{font:"helvetica", fontSize:9.5, textColor:ink, lineColor:[214,212,205], lineWidth:0.2, cellPadding:2.2, overflow:"linebreak"}, rowPageBreak:"avoid",
+    headStyles:{fillColor:[243,241,236], textColor:[90,90,85], fontStyle:"normal"}, columnStyles:{0:{cellWidth:62, fontStyle:"bold"}}};
+  let top = 26;
+  if (window.NZCS_LOGO){ try{ doc.addImage(window.NZCS_LOGO, "JPEG", M, 8, 20, 20.7); top = 40; }catch(e){} }
+  doc.setFont("times","normal"); doc.setFontSize(22); doc.setTextColor(...ink); doc.text("Firearm Monthly Check", M, top);
+  let y = top + 7;
+  doc.setFont("helvetica","normal"); doc.setFontSize(10.5); doc.text("NZ Conservation Services Limited", M, y); y += 6;
+  doc.setFontSize(12); doc.text(doc.splitTextToSize(`${faName(v)} – checked ${dmy(v.date)}`, W - 2*M), M, y); y += 8;
+  const heading = txt => { if (y > H - 40){ doc.addPage(); y = 20; } doc.setFont("times","normal"); doc.setFontSize(15); doc.setTextColor(...ink); doc.text(txt, M, y); y += 4; };
+  const table = (opts) => { doc.autoTable(Object.assign({}, base, {startY:y}, opts)); y = doc.lastAutoTable.finalY + 9; };
+  // Outcome banner: green / amber / red
+  const tone = v.outcome === FA_OUTCOMES[0] ? {t:[30,110,60], f:[222,242,229]} : v.outcome === FA_OUTCOMES[1] ? {t:[138,82,0], f:[251,236,211]} : {t:RED, f:PINK};
+  table({body:[[{content:`${v.outcome}\nNext check due: ${dmy(v.nextDue)}`, styles:{fontStyle:"bold", fontSize:14, textColor:tone.t, fillColor:tone.f, lineColor:tone.t, lineWidth:0.6, cellPadding:4}}]], columnStyles:{0:{cellWidth:"auto"}}});
+  const shown = f => f.id && !f.noPdf && faVisible(f, v) && !["photos","signatures","notice","derived"].includes(f.type);
+  const S = form.sections;
+  // Check details and firearm details
+  [0, 1].forEach(i => { heading(S[i].title); table({body:S[i].fields.filter(shown).filter(f => answerText(f, v)).map(f => [f.label, answerText(f, v)])}); });
+  // Checklists
+  const photos = [];
+  S[1].fields.filter(f => f.type === "photos").forEach(f => (v[f.id] || []).forEach(p => photos.push({img:p, label:f.item})));
+  [2, 3, 4].forEach(i => {
+    const rows = [];
+    S[i].fields.filter(shown).forEach(f => {
+      if (/Note$/.test(f.id) && S[i].fields.some(g => g.id === f.id.slice(0, -4))) return;   // shown in the Comment column
+      const a = answerText(f, v), note = String(v[f.id + "Note"] || "").trim();
+      if (f.pf && a === "Fail") rows.push([{content:crit(f.label), styles:{textColor:RED, fontStyle:"bold"}}, {content:"FAIL", styles:{textColor:RED, fontStyle:"bold", fillColor:PINK}}, {content:note, styles:{textColor:RED, fillColor:PINK}}]);
+      else if (f.type !== "date" && f.type !== "text" && f.type !== "number" || a) rows.push([crit(f.label), a || "–", note]);
+    });
+    S[i].fields.filter(f => f.type === "photos" && faVisible(f, v)).forEach(f => (v[f.id] || []).forEach(p => photos.push({img:p, label:f.item})));
+    if (!rows.length) return;
+    heading(S[i].title);
+    table({head:[["Item","Result","Comment"]], body:rows, columnStyles:{0:{cellWidth:72, fontStyle:"bold"}, 1:{cellWidth:24}}});
+  });
+  // Faults and action
+  heading(S[5].title);
+  const fails = faFails(v);
+  const fRows = fails.length ? [[{content:"Faults found", styles:{textColor:RED}}, {content:fails.map(f => `${crit(f.label)}: ${String(v[f.id + "Note"] || "").trim()}`).join("\n"), styles:{textColor:RED, fontStyle:"bold", fillColor:PINK}}]] : [["Faults found", "None"]];
+  S[5].fields.filter(shown).forEach(f => { const a = answerText(f, v); if (a) fRows.push([f.label, a]); });
+  table({body:fRows});
+  S[5].fields.filter(f => f.type === "photos" && faVisible(f, v)).forEach(f => (v[f.id] || []).forEach(p => photos.push({img:p, label:f.item})));
+  // Outcome and sign-off
+  heading(S[6].title);
+  const oRows = S[6].fields.filter(shown).filter(f => f.id !== "supervisor").map(f => f.id === "tagged" ? [f.label, v.tagged.length ? 'Tagged "Do not use"' : "No"] : [f.label, answerText(f, v)]);
+  table({body:oRows});
+  const sigs = [["Checker", v.checkedBy, (v.checkerSig || []).find(x => x.sig)], ["Supervisor", v.supervisor, (v.supervisorSig || []).find(x => x.sig)]]
+    .filter(r => r[2] || String(r[1] || "").trim() && r[0] === "Supervisor");
+  if (sigs.length) table({body:sigs.map(r => [`${r[0]}: ${String(r[1] || "").trim()}`, {content:r[2] ? "" : "Not signed", styles:{minCellHeight:20}}]),
+    didDrawCell: c => { if (c.section !== "body" || c.column.index !== 1) return; const s = sigs[c.row.index][2]; if (!s) return;
+      try{ const p = doc.getImageProperties(s.sig); let h = c.cell.height - 3, w = h * p.width / p.height; if (w > c.cell.width - 4){ w = c.cell.width - 4; h = w * p.height / p.width; } doc.addImage(s.sig, "PNG", c.cell.x + 2, c.cell.y + 1.5, w, h); }catch(e){} }});
+  // Photos at the end, two per row, each with its label
+  if (photos.length){
+    const colW = (W - 2*M - 6) / 2; let col = 0, rowH = 0;
+    if (y + 80 > H - 16){ doc.addPage(); y = 20; }
+    heading("Photos"); y += 2;
+    photos.forEach(ph => {
+      let props; try{ props = doc.getImageProperties(ph.img); }catch(e){ return; }
+      let w = colW, h = w * props.height / props.width; if (h > 90){ h = 90; w = h * props.width / props.height; }
+      if (y + h + 6 > H - 16){ doc.addPage(); y = 20; col = 0; rowH = 0; }
+      const x = M + col * (colW + 6);
+      doc.setFont("helvetica","bold"); doc.setFontSize(8.5); doc.setTextColor(...ink); doc.text(doc.splitTextToSize(crit(ph.label) || "Photo", colW)[0], x, y + 3);
+      try{ doc.addImage(ph.img, "JPEG", x, y + 5, w, h); }catch(e){}
+      rowH = Math.max(rowH, h + 5);
+      if (col === 1){ y += rowH + 6; rowH = 0; col = 0; } else col = 1;
+    });
+  }
+  // Footer on every page
+  const d = new Date(), hh = d.getHours(), sent = `${dmy(todayISO())} ${hh % 12 || 12}:${pad2(d.getMinutes())} ${hh < 12 ? "am" : "pm"}`;
+  const title = `Firearm Monthly Check - ${faName(v)} - ${dmy(v.date)}`, pages = doc.getNumberOfPages();
+  for (let i = 1; i <= pages; i++){
+    doc.setPage(i); doc.setFont("helvetica","normal"); doc.setFontSize(7); doc.setTextColor(120,120,115);
+    doc.text(title, 10, 7);
+    doc.text(`Sent from NZCS Forms on ${sent} by ${String(v.checkedBy || "").trim()}`, 10, H - 7);
+    doc.text(`Page ${i} of ${pages}`, W - 10, H - 7, {align:"right"});
+  }
+  return {doc, title};
+}
 const canShareFiles = (() => { try{ return !!(navigator.canShare && navigator.canShare({files:[new File(["x"], "t.pdf", {type:"application/pdf"})]})); }catch(e){ return false; } })();
 function status(msg, bad){ const s = $("#g-status"); if (s){ s.className = "status" + (bad ? " bad" : ""); s.textContent = msg; } }
 // Staff initials for file names: "Wade McSoriley" -> "WM", in the order picked.
@@ -1639,13 +1913,14 @@ function dateFirst(form, v){
 // File name / email subject: "NZCS Spray Diary - 10-11-2026 - Willowbank farm - GC WM"
 function fileTitle(){
   const form = FORMS[current], v = values(), inits = staffInitials(form, v);
+  if (form.subject) return form.subject(v);
   return [dateFirst(form, v), inits].filter(Boolean).join(" - ");
 }
 function makeFile(){
   if (!window.jspdf || !window.jspdf.jsPDF) throw new Error("The PDF maker didn't load. Reload the page and try again.");
   const {doc} = buildPDF();
   // The file name leaves off the form name (it's in the email subject): "10-11-2026 - Willowbank farm - GC WM.pdf" (Wade, 13-11-2026)
-  const name = fileTitle().slice(FORMS[current].pdfTitle.length + 3);
+  const name = FORMS[current].fileName ? FORMS[current].fileName(values()) : fileTitle().slice(FORMS[current].pdfTitle.length + 3);
   return new File([doc.output("blob")], name.replace(/[\\/:*?"<>|]+/g, "-") + ".pdf", {type:"application/pdf"});
 }
 function downloadFile(file){
@@ -1662,16 +1937,16 @@ function emailBody(){
 }
 const mailHref = () => { const form = FORMS[current], v = values(); return `mailto:${recips().emails.join(",")}?subject=${encodeURIComponent(fileTitle())}&body=${encodeURIComponent("Form attached as PDF.")}`; };
 async function share(){
-  if (!validate()) return status("Some details are missing. Check the fields marked in red.", true);
+  if (!validate()) return status(validate.msg || "Some details are missing. Check the fields marked in red.", true);
   let file; try{ file = makeFile(); }catch(err){ return status(err.message, true); }
   const R = recips(), to = R.emails.join(", ");
   if (!R.emails.length) return status("Tick who to send it to (above the Send button).", true);
   if (mailOn()){
     const btn = $("#g-share"); if (btn) btn.disabled = true; status("Sending…"); SB("sending", "Sending form…", "Please wait. Don't close the app.");
-    try{ await window.NZCS_HOOKS.emailPdf(file, R.emails, fileTitle(), window.NZCS_HOOKS.emailText(FORMS[current].title, purposeOf(FORMS[current], values()), staffNames(FORMS[current], values())), R.label); status("Sent to " + R.label + " (" + to + "). Tap Clear form when you're done."); values()._sent = true; dropCurrentDraft(); if (window.NZCS_SENTLOG) window.NZCS_SENTLOG.logSent(fileTitle(), R.label); SB("sent", "Form sent", "Emailed to " + R.label + ".", clearAndExit); offerSheetDone(); if (btn){ btn.disabled = false; btn.textContent = "Send again"; } return; }
+    try{ await window.NZCS_HOOKS.emailPdf(file, R.emails, fileTitle(), window.NZCS_HOOKS.emailText(FORMS[current].title, purposeOf(FORMS[current], values()), staffNames(FORMS[current], values())), R.label); status("Sent to " + R.label + " (" + to + "). Tap Clear form when you're done."); values()._sent = true; dropCurrentDraft(); if (window.NZCS_SENTLOG) window.NZCS_SENTLOG.logSent(fileTitle(), R.label); afterSent(); SB("sent", "Form sent", "Emailed to " + R.label + ".", clearAndExit, anotherBtn()); offerSheetDone(); if (btn){ btn.disabled = false; btn.textContent = "Send again"; } return; }
     catch(err){
       if (err.offline){ try{ await window.NZCS_HOOKS.queueMail(file, R.emails, fileTitle(), window.NZCS_HOOKS.emailText(FORMS[current].title, purposeOf(FORMS[current], values()), staffNames(FORMS[current], values())), R.label);
-        if (btn){ btn.disabled = true; btn.textContent = "In the Outbox"; } values()._sent = true; dropCurrentDraft(); SB("outbox", "No signal: saved in the Outbox", SB_OUTBOX, clearAndExit); return status("No signal. Saved in the Outbox: it will send by itself next time the app is open with signal. You can clear the form now."); }catch(e2){} }
+        if (btn){ btn.disabled = true; btn.textContent = "In the Outbox"; } values()._sent = true; dropCurrentDraft(); afterSent(); SB("outbox", "No signal: saved in the Outbox", SB_OUTBOX, clearAndExit, anotherBtn()); return status("No signal. Saved in the Outbox: it will send by itself next time the app is open with signal. You can clear the form now."); }catch(e2){} }
       SB("fail", "The form didn't send", (err.offline ? "No signal." : err.message) + " Tap Share PDF instead.");
       window.NZCS_HOOKS.mailFailed(); if (btn){ btn.disabled = false; btn.textContent = "Share PDF instead"; } const h = $("#g-share-hint"); if (h) h.textContent = shareHint();
       return status((err.offline ? "No signal, so the email didn't send." : err.message) + " Tap Share PDF instead to use your phone's share menu.", true); }
@@ -1685,8 +1960,20 @@ async function share(){
     setTimeout(() => { location.href = mailHref(); }, 600);
   }
 }
+// After a send (or Outbox save): the form's own follow-up, and a "Check another firearm" button where the form has one.
+function afterSent(){
+  const form = FORMS[current]; if (form.afterSend) form.afterSend(values());
+  if (form.another && !$("#g-another")){ const st = $("#g-status"); if (st) st.insertAdjacentHTML("afterend", `<div class="btns"><button type="button" class="btn-hivis" id="g-another">${esc(form.another)}</button></div>`); }
+}
+const anotherBtn = () => FORMS[current].another ? {label: FORMS[current].another, fn: anotherForm} : null;
+// A fresh form with some answers copied over (Firearm check: the checker and the storage answers).
+function anotherForm(){
+  const form = FORMS[current], keep = form.carry ? form.carry(values()) : {};
+  drafts[current] = Object.assign(blankValues(form), keep); if (form.drafts) draftIds[current] = null;
+  rerenderIfShapeChanged.last = null; render(); window.scrollTo(0, 0);
+}
 function download(){
-  if (!validate()) return status("Some details are missing. Check the fields marked in red.", true);
+  if (!validate()) return status(validate.msg || "Some details are missing. Check the fields marked in red.", true);
   try{ const f = makeFile(); downloadFile(f); status("Downloaded: " + f.name); }catch(err){ status(err.message, true); }
 }
 
