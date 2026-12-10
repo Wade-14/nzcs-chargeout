@@ -42,7 +42,7 @@ All forms work the same way: fill in top to bottom, sign, then tap **Send PDF**.
 - **A half-filled form is kept while the app stays open.** The folder shows **Form started**. If you close the app fully, the form is wiped (Charge Out is the exception, see below).
 - **Clear form and start again** wipes the form once you've sent it.
 
-**Saving a draft (Kill Sheet and Landowner Access Agreements):** not finished? Tap **Save as draft** at the bottom and open it later from **Drafts** at the top of the form. Once it's sent, the draft is removed. Kill Sheet drafts stay on your phone. Access agreement drafts are shared, so any phone can open and finish them (with no signal they save to your phone until you save again in signal).
+**Saving a draft (Kill Sheet, Landowner Access Agreements and Firearm Monthly Check):** not finished? Tap **Save as draft** at the bottom and open it later from **Drafts** at the top of the form. Once it's sent, the draft is removed. Kill Sheet and Firearm Monthly Check drafts stay on your phone. Access agreement drafts are shared, so any phone can open and finish them (with no signal they save to your phone until you save again in signal).
 
 **Where forms go:** Charge Outs go to Sam, Wade and Gareth. Finished incident reports go to Wade, Gareth and Toby. Every other form goes to Wade and Gareth.
 
@@ -85,6 +85,17 @@ The form starts with 3 material boxes; **+ Add material** adds more. Pick each m
 | Pre-feed | kg | Plants – other nursery supply (type the nursery and plants) | units |
 | Other (type it) | your own | Fertiliser | type amount and unit |
 |  |  | Other (type it) | your own |
+
+## Firearm Monthly Check
+
+In **Health & Safety Forms**. Do one form for **each firearm**, every month, and after any drop, fault or repair. It goes to Wade and Gareth.
+
+1. Fill in **Check details** (where it's kept, your name, role, licence number and expiry). Your name and licence details are remembered on your phone after your first check. An **expired licence** stops the form being sent: a current licence holder has to do the check. If it expires within 60 days you'll see a reminder to book your renewal.
+2. **Firearm details:** after the first month, pick the firearm from **Pick a saved firearm** and its details fill in. The list shows when each was last checked and says **OVERDUE** after 35 days. Tick what it's **Fitted with** (scope, moderator etc.); only those checks show.
+3. Check it's **unloaded and safe** first and tap **Pass**. The rest of the form opens after that.
+4. Tap **Pass**, **Fail** or **N/A** for each check. A **Fail** needs a note saying what's wrong, and you can add a photo. **★ checks are critical**: a Fail on any ★ check means the firearm must be **taken out of service** (say where it's locked away, tag it "Do not use", and say who was told).
+5. Fill in **Faults and action** if anything failed, pick the **Outcome**, check the **Next check due** date and sign. Tap **Send PDF**.
+6. Checking more firearms? Tap **Check another firearm** after sending. Your details and the storage answers are copied over; just fill in the next firearm.
 
 ## Incident / Accident Report
 
