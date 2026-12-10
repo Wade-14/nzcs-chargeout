@@ -42,7 +42,7 @@ All forms work the same way: fill in top to bottom, sign, then tap **Send PDF**.
 - **A half-filled form is kept while the app stays open.** The folder shows **Form started**. If you close the app fully, the form is wiped (Charge Out is the exception, see below).
 - **Clear form and start again** wipes the form once you've sent it.
 
-**Saving a draft (Kill Sheet, Landowner Access Agreements and Firearm Monthly Check):** not finished? Tap **Save as draft** at the bottom and open it later from **Drafts** at the top of the form. Once it's sent, the draft is removed. Kill Sheet and Firearm Monthly Check drafts stay on your phone. Access agreement drafts are shared, so any phone can open and finish them (with no signal they save to your phone until you save again in signal).
+**Saving a draft (Kill Sheet, Landowner Access Agreements, Firearm Monthly Check and Electrical Items Test):** not finished? Tap **Save as draft** at the bottom and open it later from **Drafts** at the top of the form. Once it's sent, the draft is removed. Kill Sheet, Firearm Monthly Check and Electrical Items Test drafts stay on your phone. Access agreement drafts are shared, so any phone can open and finish them (with no signal they save to your phone until you save again in signal).
 
 **Where forms go:** Charge Outs go to Sam, Wade and Gareth. Finished incident reports go to Wade, Gareth and Toby. Every other form goes to Wade and Gareth.
 
@@ -96,6 +96,18 @@ In **Health & Safety Forms**. Do one form for **each firearm**, every month, and
 4. Tap **Pass**, **Fail** or **N/A** for each check. A **Fail** needs a note saying what's wrong, and you can add a photo. **★ checks are critical**: a Fail on any ★ check means the firearm must be **taken out of service** (say where it's locked away, tag it "Do not use", and say who was told).
 5. Fill in **Faults and action** if anything failed, pick the **Outcome**, check the **Next check due** date and sign. Tap **Send PDF**.
 6. Checking more firearms? Tap **Check another firearm** after sending. Your details and the storage answers are copied over; just fill in the next firearm.
+
+## Electrical Items Test
+
+In **Health & Safety Forms**. One form covers one inspection session, with as many items as you check. Do it before first use, after any damage, and when an item's next due date comes up. It goes to Wade and Gareth.
+
+1. Fill in the date, location and your name (remembered on your phone after the first send), and pick **Visual inspection only** or **Visual inspection and full test** (full test: also type the tester used).
+2. Tap **+ Add item**. Pick a saved item if it's been checked before (its details fill in; the list shows when each is next due and says **OVERDUE** once that date has passed), or type the asset ID, description and the rest.
+3. Pick the **item type** and **class**. Only the checks for that item show. Tap **Pass**, **Fail** or **N/A** for each.
+4. Any **Fail** needs a note saying what's wrong (photo optional) and puts the item **out of service**: tag it "Do not use", take it out of use, and say where it's been put and what's needed.
+5. A passed item needs its **tag number** and **interval**; the next due date fills in (you can change it).
+6. Tap **Done** to fold the item away, then **+ Add item** for the next one. An unfinished item shows **Not finished**.
+7. Fill in **Reported to** if anything is out of service, sign, and tap **Send PDF**.
 
 ## Incident / Accident Report
 

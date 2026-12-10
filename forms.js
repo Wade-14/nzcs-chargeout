@@ -1040,6 +1040,200 @@ FORMS.firearm = {
   ],
 };
 
+/* ---------- Electrical Items Test (Wade's spec, 12-2026) ----------
+   One form = one inspection session with many items. "+ Add item" adds an item card (asset, type, class, then only
+   the checks that fit that type and class); "Done" folds it to one line. Any Fail (visual check or test) puts the item
+   out of service. Item answers are stored flat as i<n>_<key>; v._items lists the item numbers, v._closed the folded ones.
+   The inspector's name and a register of items (last inspection, next due, OVERDUE) are kept on the phone. */
+const EL_ME = "nzcs.elec.inspector", EL_LIST = "nzcs.elec.saved";
+const addMonths = (iso, k) => { if (!iso) return ""; let [y, m, d] = iso.split("-").map(Number); m += k; y += Math.floor((m - 1) / 12); m = ((m - 1) % 12) + 1; return `${y}-${pad2(m)}-${pad2(Math.min(d, new Date(y, m, 0).getDate()))}`; };
+const EL_TYPES = ["Power tool","Extension lead","Power board","Portable RCD","Generator","Battery charger","Appliance","Other"];
+const EL_CLASSES = ["Class I earthed","Class II double insulated","Battery or low voltage","Not sure"];
+const EL_FULL = "Visual inspection and full test";
+const EL_OOS = "Out of service";
+const elPlural = (k, w) => `${k} ${w}${k === 1 ? "" : "s"}`;
+const elEmpty = (f, v) => { const a = v[f.id]; if (f.type === "signatures") return !(a || []).some(x => x.sig); if (f.type === "checklist" && f.requireAll) return !f.options.every(o => (a || []).includes(o)); if (Array.isArray(a)) return !a.length; return String(a ?? "").trim() === ""; };
+// Which checks show: [key, name, hint, shows for (type, class)]
+const elIs = (...types) => (t) => types.includes(t);
+const elAll = () => true, elMains = (t, c) => c !== "Battery or low voltage";
+const EL_CHECKS = [
+  ["plug", "Plug", "Pins straight and undamaged, no cracks, no burn or heat marks, plug top secure.", elMains],
+  ["cord", "Cord or lead", "No cuts, nicks, crush damage or bare wires; inner cores not showing; no tape or joins.", elMains],
+  ["grip", "Cord grip and anchorage", "Cord held firmly where it enters the plug and the item; outer sheath not pulled out.", elMains],
+  ["casing", "Casing or housing", "No cracks, missing pieces or loose screws; vents clear.", elAll],
+  ["switches", "Switches and controls", "Work properly, not cracked or sticking; trigger lock works.", elIs("Power tool","Appliance","Generator")],
+  ["guards", "Guards and covers", "Fitted, secure and undamaged.", elIs("Power tool","Generator")],
+  ["labels", "Labels and rating plate", "Present and readable.", elAll],
+  ["heat", "Signs of overheating", "Pass = no scorching, melting or burning smell.", elAll],
+  ["repairs", "No unapproved repairs or modifications", "", elAll],
+  ["sockets", "Sockets and outlets", "Undamaged, covers or flaps fitted, no loose sockets.", elIs("Extension lead","Power board","Generator")],
+  ["rcdBtn", "RCD push-button test", "Trips when the test button is pressed, and resets. N/A if the generator has no RCD.", elIs("Portable RCD","Generator")],
+  ["gen", "Generator", "RCD fitted on outlets, no fuel or oil leaks, frame and earth point undamaged.", elIs("Generator")],
+  ["charger", "Battery charger", "Leads and terminals undamaged, battery not swollen or leaking.", elIs("Battery charger")],
+];
+// Full tests (session = "Visual inspection and full test"): [key, name, reading unit, shows for]
+const EL_TESTS = [
+  ["earth", "Earth continuity", "ohms", (t, c) => c === "Class I earthed" || c === "Not sure"],
+  ["insul", "Insulation resistance", "megohms", elMains],
+  ["polarity", "Polarity", "", elIs("Extension lead","Power board")],
+  ["rcdTrip", "RCD trip time", "milliseconds", elIs("Portable RCD","Generator")],
+];
+const elK = (n, k) => `i${n}_${k}`;
+// Fields of one item card. f.cond = shown if the card were open (used for results and finding unfinished items).
+function elItemFields(n, idx){
+  const K = k => elK(n, k), open = v => !(v._closed || []).includes(n);
+  const ty = v => v[K("type")], cl = v => v[K("class")], ready = v => !!(ty(v) && cl(v));
+  const full = v => v.checkType === EL_FULL;
+  const F = (f, cond) => { f.cond = cond || (() => true); f.showIf = v => open(v) && f.cond(v); f.item = n; return f; };
+  const pfItem = (key, name, hint, cond, test) => {
+    const fail = v => cond(v) && v[K(key)] === "Fail";
+    return [
+      F({ id:K(key), type:"choice", pf:true, test:!!test, options:PFNA, alertIf:"Fail", label:name, hint, required:!test, check:name }, cond),
+      F({ id:K(key + "Note"), type:"textarea", label:"What's wrong?", required:true }, fail),
+      F({ id:K(key + "Photo"), type:"photos", label:"Photo of the fault (optional)", photoLabel:name }, fail),
+    ];
+  };
+  const testOn = v => full(v) && ready(v);
+  const anyTest = v => testOn(v) && EL_TESTS.some(([k, , , s]) => s(ty(v), cl(v)) && v[K(k)]);
+  const res = v => elResult(v, n), pass = v => ready(v) && res(v) === "Pass", oos = v => ready(v) && res(v) === EL_OOS;
+  return [
+    { type:"html", html:v => elHead(v, n, idx) },
+    F({ id:K("pick"), type:"select", label:"Pick a saved item (fills in the details)", noPdf:true, optionsFor:() => elSaved().map(elPickLabel) }, () => elSaved().length > 0),
+    F({ id:K("asset"), type:"text", label:"Asset ID / tag number", placeholder:"NZCS number or the number on the test tag", required:true }),
+    F({ id:K("type"), type:"choice", label:"Item type", options:EL_TYPES, required:true }),
+    F({ id:K("desc"), type:"text", label:"Description", placeholder:"What it is, like an angle grinder 125 mm", required:true }),
+    F({ id:K("make"), type:"text", label:"Make and model" }),
+    F({ id:K("serial"), type:"text", label:"Serial number" }),
+    F({ id:K("class"), type:"choice", label:"Equipment class", options:EL_CLASSES, hint:"Class II has the square-in-a-square symbol.", required:true }),
+    F({ id:K("keptAt"), type:"text", label:"Kept at / vehicle" }),
+    F({ type:"notice", text:"Pick the item type and class to see its checks." }, v => !ready(v)),
+    F({ type:"html", html:() => `<h3 class="item-sub">Visual inspection</h3>` }, ready),
+    ...EL_CHECKS.flatMap(([key, name, hint, s]) => pfItem(key, name, hint, v => ready(v) && s(ty(v), cl(v)))),
+    F({ type:"html", html:() => `<h3 class="item-sub">Full test results</h3>` }, testOn),
+    F({ id:K("testedBy"), type:"text", label:"Tested by", placeholder:"Name of the person who did the tests", required:true }, anyTest),
+    ...EL_TESTS.flatMap(([key, name, unit, s]) => { const c = v => testOn(v) && s(ty(v), cl(v));
+      return pfItem(key, name, "", c, true).concat(unit ? [F({ id:K(key + "R"), type:"number", label:`${name} reading (${unit}, optional)`, unit }, c)] : []); }),
+    F({ type:"derived", label:`Item ${idx + 1} result`, compute:v => ready(v) ? (res(v) === EL_OOS ? "Out of service: tag it Do not use and take it out of use" : "Pass") : "", toneFor:v => res(v) === EL_OOS ? "danger" : "" }, ready),
+    F({ id:K("tag"), type:"text", label:"Tag number", required:true }, pass),
+    F({ id:K("interval"), type:"choice", label:"Interval", options:["3 months","6 months","12 months","Other"], required:true }, pass),
+    F({ id:K("nextDue"), type:"date", label:"Next due date", required:true }, pass),
+    F({ id:K("tagged"), type:"checklist", label:"Do not use tag", options:['Tagged "Do not use" and removed from use'], requireAll:true, okText:"Yes", errText:'Tag it "Do not use", take it out of use, then tick this.', required:true }, oos),
+    F({ id:K("putAt"), type:"text", label:"Where it's been put", required:true }, oos),
+    F({ id:K("action"), type:"choice", label:"Action needed", options:["Repair by electrician","Throw away","Other"], required:true }, oos),
+    F({ id:K("actionOther"), type:"text", label:"What action?", required:true }, v => oos(v) && v[K("action")] === "Other"),
+    F({ id:K("photo"), type:"photos", label:"Item photo (optional)", photoLabel:"Item" }),
+    { type:"html", html:() => `</div>` },
+  ];
+}
+const elItems = v => (v && v._items) || [];
+const elFieldsOf = (v, n) => elItemFields(n, elItems(v).indexOf(n));
+const elReady = (v, n) => !!(v[elK(n, "type")] && v[elK(n, "class")]);
+const elFails = (v, n) => elFieldsOf(v, n).filter(f => f.pf && f.cond(v) && v[f.id] === "Fail");
+function elResult(v, n){ return elFails(v, n).length ? EL_OOS : "Pass"; }
+const elMissing = (v, n) => elFieldsOf(v, n).some(f => f.id && f.required && f.cond(v) && elEmpty(f, v));
+const elCounts = v => { const its = elItems(v), out = its.filter(n => elReady(v, n) && elResult(v, n) === EL_OOS); return {total: its.length, out, passed: its.length - out.length}; };
+const elName = (v, n) => [v[elK(n, "asset")], v[elK(n, "desc")]].map(x => String(x || "").trim()).filter(Boolean).join(" – ") || "New item";
+function elHead(v, n, idx){
+  const open = !(v._closed || []).includes(n), miss = elMissing(v, n), res = elReady(v, n) ? elResult(v, n) : "";
+  const st = miss ? "Not finished" : res, tone = miss ? "amber" : res === EL_OOS ? "danger" : "ok";
+  const del = v._del === n ? `<span class="confirm">Remove this item? <button type="button" class="btn-small btn-danger" data-act="delyes" data-n="${n}">Remove</button><button type="button" class="btn-small" data-act="delno" data-n="${n}">Keep</button></span>`
+    : `<button type="button" class="btn-small btn-ghost" data-act="del" data-n="${n}">Remove</button>`;
+  return `<div class="item-card${open ? " open" : ""}" id="item-${n}"><div class="item-head"><button type="button" class="item-toggle" data-act="toggle" data-n="${n}" aria-expanded="${open}"><b>Item ${idx + 1}: ${esc(elName(v, n))}</b><span class="item-st ${tone}">${esc(st)}</span></button>` +
+    `${open ? `<button type="button" class="btn-small btn-primary" data-act="toggle" data-n="${n}">Done</button>` : ""}${del}</div>`;
+}
+const elSaved = () => (faRead(EL_LIST) || []).slice().sort((a, b) => a.key.localeCompare(b.key, undefined, {numeric:true}));
+const elOverdue = e => !!e.nextDue && e.nextDue < todayISO();
+const elPickLabel = e => `${e.key} – ${e.desc || e.type || ""} · inspected ${dmy(e.last)}${e.result === EL_OOS ? " · out of service" : e.nextDue ? " · due " + dmy(e.nextDue) : ""}${elOverdue(e) ? " · OVERDUE" : ""}`;
+const EL_DETAILS = ["asset", "type", "desc", "make", "serial", "class", "keptAt"];
+const elMonths = v => ({"3 months":3, "6 months":6, "12 months":12})[v] || 0;
+FORMS.elec = {
+  staffField: "inspector",
+  hash: "#electrical-items-test",
+  title: "Electrical Items Test",
+  pdfTitle: "NZCS Electrical Items Test",
+  blurb: "Visual inspection (and full test) of portable electrical gear: tools, leads, power boards, RCDs, generators.",
+  sendTo: ["team@nzconservation.nz", "operations@nzconservation.nz"],
+  sendToLabel: "Wade and Gareth",
+  icon: '<path d="M13 2L5 14h6l-1 8 8-12h-6z"/>',
+  drafts: true,
+  draftTitle: v => `${String(v.location || "").trim() || "Electrical test"} – ${elPlural(elItems(v).length, "item")}`,
+  titleFrom: v => `${String(v.location || "").trim() || "Electrical test"} ${dmy(v.date)}`,
+  subject: v => { const c = elCounts(v); return `Electrical test – ${elPlural(c.total, "item")} – ${c.passed} passed, ${c.out.length} out of service`; },
+  fileName: v => `Electrical-Test_${(String(v.location || "").trim() || "location").replace(/\s+/g, "-")}_${v.date || todayISO()}`,
+  pdf: v => elecPDF(v),
+  prefill: v => { const me = faRead(EL_ME); if (me && me.inspector) v.inspector = me.inspector; },
+  check: v => {
+    if (!elItems(v).length) return {msg:"Add at least one item with + Add item.", el:"#el-add"};
+    const idx = elItems(v).findIndex(n => elMissing(v, n));
+    if (idx >= 0){   // an unfinished item that's folded up: open it and mark what's missing
+      const n = elItems(v)[idx]; v._closed = (v._closed || []).filter(x => x !== n); render(); validate();
+      return {msg:`Item ${idx + 1} isn't finished. Check the fields marked in red.`};
+    }
+    return null;
+  },
+  onInput: (v, key) => {
+    if (key === "date") elItems(v).forEach(n => { const m = elMonths(v[elK(n, "interval")]); if (m && !v[elK(n, "nextEdited")]){ v[elK(n, "nextDue")] = addMonths(v.date, m); const el = document.querySelector(`#g-${elK(n, "nextDue")}`); if (el) el.value = v[elK(n, "nextDue")]; } });
+    const mm = /^i(\d+)_(\w+)$/.exec(key); if (!mm) return false;
+    const n = +mm[1], k = mm[2];
+    if (k === "nextDue") v[elK(n, "nextEdited")] = true;
+    if (k === "interval"){ const m = elMonths(v[key]); if (m){ v[elK(n, "nextDue")] = addMonths(v.date || todayISO(), m); v[elK(n, "nextEdited")] = false; const el = document.querySelector(`#g-${elK(n, "nextDue")}`); if (el) el.value = v[elK(n, "nextDue")]; } }
+    if (k === "pick"){ const e = elSaved().find(x => elPickLabel(x) === v[key]); if (e){ EL_DETAILS.forEach(d => { v[elK(n, d)] = d === "asset" ? e.key : (e[d] || ""); }); return true; } }
+    return false;
+  },
+  // Item card buttons: + Add item, open / Done, Remove
+  onAction: (v, act, arg) => {
+    const n = +arg; v._items = v._items || []; v._closed = v._closed || [];
+    if (act === "add"){
+      const m = v._next || (Math.max(0, ...v._items) + 1); v._next = m + 1; v._items.push(m);
+      v._closed = v._items.filter(x => x !== m);   // fold the others, open the new one
+      elItemFields(m, 0).forEach(f => { if (f.id) v[f.id] = f.type === "photos" || f.type === "checklist" ? [] : ""; });
+      v[elK(m, "keptAt")] = String(v.location || "").trim(); v[elK(m, "testedBy")] = String(v.inspector || "").trim();
+      return "#item-" + m;
+    }
+    if (act === "toggle"){ v._del = null; v._closed = v._closed.includes(n) ? v._closed.filter(x => x !== n) : v._closed.concat(n); return v._closed.includes(n) ? "#item-" + n : true; }
+    if (act === "del"){ v._del = n; return true; }
+    if (act === "delno"){ v._del = null; return true; }
+    if (act === "delyes"){ elItemFields(n, 0).forEach(f => { if (f.id) delete v[f.id]; }); delete v[elK(n, "nextEdited")]; v._items = v._items.filter(x => x !== n); v._closed = v._closed.filter(x => x !== n); v._del = null; return true; }
+    return false;
+  },
+  afterSend: v => {
+    faWrite(EL_ME, {inspector: v.inspector});
+    const list = faRead(EL_LIST) || [];
+    elItems(v).forEach(n => { const key = String(v[elK(n, "asset")] || "").trim(); if (!key) return;
+      const oos = elResult(v, n) === EL_OOS, e = {key, last: v.date, result: oos ? EL_OOS : "Pass", nextDue: oos ? "" : v[elK(n, "nextDue")]};
+      EL_DETAILS.slice(1).forEach(d => { e[d] = v[elK(n, d)] || ""; });
+      const i = list.findIndex(x => x.key.toLowerCase() === key.toLowerCase()); if (i >= 0) list.splice(i, 1); list.push(e); });
+    faWrite(EL_LIST, list);
+  },
+  sections: [
+    { title: "Inspection details", fields: [
+      { id:"date", type:"date", label:"Date of inspection", today:true, required:true },
+      { id:"location", type:"text", label:"Location", placeholder:"Yard, shed or vehicle rego", required:true },
+      { id:"inspector", type:"text", label:"Inspected by", placeholder:"Your name", required:true },
+      { id:"checkType", type:"choice", label:"Type of check", options:["Visual inspection only", EL_FULL], required:true },
+      { id:"tester", type:"text", label:"Tester used", placeholder:"Make and model of the test instrument", required:true, showIf:v => v.checkType === EL_FULL },
+      { type:"notice", text:"Your name is remembered on this phone for next time." },
+    ]},
+    { title: "Items", get fields(){ const v = drafts.elec;
+        return [
+          { type:"derived", label:"Overdue for inspection (items on this phone)", compute:() => elSaved().filter(elOverdue).map(e => `${e.key} – ${e.desc || e.type}, due ${dmy(e.nextDue)}`).join("\n"), toneFor:() => "amber" },
+          ...elItems(v).flatMap((n, i) => elItemFields(n, i)),
+          { type:"html", html:() => `<button type="button" class="btn-hivis el-add" id="el-add" data-act="add">+ Add item</button>` },
+        ]; } },
+    { title: "Summary", fields: [
+      { type:"derived", label:"Items inspected", compute:v => { const c = elCounts(v); return c.total ? `${elPlural(c.total, "item")}: ${c.passed} passed, ${c.out.length} out of service` : "No items added yet"; } },
+      { type:"derived", label:"Out of service", compute:v => elCounts(v).out.map(n => `${elName(v, n)}: ${elFails(v, n).map(f => f.check).join(", ")}`).join("\n"), toneFor:() => "danger" },
+      { id:"reportedTo", type:"text", label:"Reported to", placeholder:"Supervisor's name", required:true, showIf:v => elCounts(v).out.length > 0 },
+      { id:"comments", type:"textarea", label:"General comments" },
+    ]},
+    { title: "Sign-off", fields: [
+      { id:"inspectorSig", type:"signatures", label:"Inspector signature", noName:true, single:true, required:true },
+      { id:"competent", type:"text", label:"Competent person name (if someone else did the full tests)" },
+      { id:"competentSig", type:"signatures", label:"Competent person signature", noName:true, single:true },
+    ]},
+  ],
+};
+
 window.NZCS_ONEOFF = FORMS;
 
 /* ---------------- State (memory only) ---------------- */
@@ -1107,6 +1301,8 @@ function fieldHTML(form, f, v){
   const req = f.required ? ` <span class="hint">(required)</span>` : "";
   const err = f.id ? `<span class="err" id="${id}-err" hidden>${f.errText ? esc(f.errText) : f.type === "signatures" ? "Add at least one signature." : f.requireAll ? "Tick every statement to accept them." : "This one is needed."}</span>` : "";
   switch (f.type){
+    case "html":   // a form's own markup (Electrical test: item card head and the + Add item button)
+      return f.html(v);
     case "fixed":
       return `<div class="field"><span class="label">${esc(f.label)}</span><div class="fixed-val">${esc(f.value)}</div></div>`;
     case "notice":
@@ -1549,8 +1745,12 @@ function bind(){
   });
   host.addEventListener("click", async e => {
     const t = e.target, v = values(); if (!v) return;
+    // A form's own buttons (data-act): true = redraw, a "#selector" = redraw and scroll to it
+    const act = t.closest("[data-act]"), form = FORMS[current];
+    if (act && form.onAction){ const r = form.onAction(v, act.dataset.act, act.dataset.n);
+      if (r){ const y = window.scrollY; rerenderIfShapeChanged.last = null; render(); window.scrollTo(0, y); if (typeof r === "string"){ const el = $(r); if (el) el.scrollIntoView({block:"start"}); } } return; }
     if (t.dataset.gc){ v[t.dataset.gc] = v[t.dataset.gc] === t.dataset.val ? "" : t.dataset.val; { const er = $(`#g-${t.dataset.gc}-err`); if (er && v[t.dataset.gc]) er.hidden = true; }
-      t.parentElement.querySelectorAll(".chip").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.val === v[t.dataset.gc]))); rerenderIfShapeChanged(); return; }
+      t.parentElement.querySelectorAll(".chip").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.val === v[t.dataset.gc]))); if (formHook(v, t.dataset.gc)) return; rerenderIfShapeChanged(); return; }
     if (t.dataset.gm){ const list = v[t.dataset.gm], val = t.dataset.val;
       v[t.dataset.gm] = list.includes(val) ? list.filter(x => x !== val) : list.concat(val);
       t.setAttribute("aria-pressed", String(v[t.dataset.gm].includes(val))); rerenderIfShapeChanged(); return; }
@@ -1891,6 +2091,96 @@ function firearmPDF(v){
     doc.setPage(i); doc.setFont("helvetica","normal"); doc.setFontSize(7); doc.setTextColor(120,120,115);
     doc.text(title, 10, 7);
     doc.text(`Sent from NZCS Forms on ${sent} by ${String(v.checkedBy || "").trim()}`, 10, H - 7);
+    doc.text(`Page ${i} of ${pages}`, W - 10, H - 7, {align:"right"});
+  }
+  return {doc, title};
+}
+// Electrical Items Test PDF (spec): summary box, inspection details, register table (one row per item), a block per item
+// (checks as Item | Result | Comment with Fails in red, test readings), out-of-service list, photos, signatures, footer.
+function elecPDF(v){
+  const { jsPDF } = window.jspdf, doc = new jsPDF({unit:"mm", format:"a4"});
+  const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), M = 18, ink = [21,33,26], RED = [179,38,30], PINK = [251,228,226];
+  const base = {theme:"grid", margin:{left:M, right:M, bottom:16}, styles:{font:"helvetica", fontSize:9.5, textColor:ink, lineColor:[214,212,205], lineWidth:0.2, cellPadding:2.2, overflow:"linebreak"}, rowPageBreak:"avoid",
+    headStyles:{fillColor:[243,241,236], textColor:[90,90,85], fontStyle:"normal"}, columnStyles:{0:{cellWidth:62, fontStyle:"bold"}}};
+  let top = 26;
+  if (window.NZCS_LOGO){ try{ doc.addImage(window.NZCS_LOGO, "JPEG", M, 8, 20, 20.7); top = 40; }catch(e){} }
+  doc.setFont("times","normal"); doc.setFontSize(22); doc.setTextColor(...ink); doc.text("Electrical Items Test", M, top);
+  let y = top + 7;
+  doc.setFont("helvetica","normal"); doc.setFontSize(10.5); doc.text("NZ Conservation Services Limited", M, y); y += 6;
+  doc.setFontSize(12); doc.text(doc.splitTextToSize(`${String(v.location || "").trim()} – ${dmy(v.date)}`, W - 2*M), M, y); y += 8;
+  const heading = (txt, size) => { if (y > H - 40){ doc.addPage(); y = 20; } doc.setFont("times","normal"); doc.setFontSize(size || 15); doc.setTextColor(...ink); doc.text(txt, M, y); y += 4; };
+  const table = opts => { doc.autoTable(Object.assign({}, base, {startY:y}, opts)); y = doc.lastAutoTable.finalY + 9; };
+  const items = elItems(v), c = elCounts(v), K = elK;
+  // Summary box
+  const o = c.out.length;
+  table({body:[[{content:`Items inspected: ${c.total}`, styles:{fontStyle:"bold", fontSize:12}}, {content:`Passed: ${c.passed}`, styles:{fontStyle:"bold", fontSize:12, textColor:[30,110,60]}},
+    {content:`Out of service: ${o}`, styles:{fontStyle:"bold", fontSize:12, textColor:o ? RED : ink, fillColor:o ? PINK : [255,255,255]}}]], columnStyles:{0:{cellWidth:"auto"}}, styles:Object.assign({}, base.styles, {cellPadding:4})});
+  // Inspection details
+  heading("Inspection details");
+  table({body:FORMS.elec.sections[0].fields.filter(f => f.id && (!f.showIf || f.showIf(v))).map(f => [f.label, answerText(f, v)])});
+  // Register: one row per item
+  heading("Register");
+  table({head:[["Asset ID", "Description", "Class", "Result", "Tag no.", "Next due"]],
+    body:items.map(n => { const out = elResult(v, n) === EL_OOS, r = [v[K(n,"asset")], v[K(n,"desc")], v[K(n,"class")], out ? "OUT OF SERVICE" : "Pass", out ? "–" : v[K(n,"tag")], out ? "–" : dmy(v[K(n,"nextDue")])];
+      return out ? r.map(x => ({content:x || "", styles:{textColor:RED, fontStyle:"bold", fillColor:PINK}})) : r.map(x => x || ""); }),
+    columnStyles:{0:{cellWidth:24, fontStyle:"bold"}, 2:{cellWidth:30}, 3:{cellWidth:26}, 4:{cellWidth:18}, 5:{cellWidth:22}}, styles:Object.assign({}, base.styles, {fontSize:8.5})});
+  // One block per item
+  const photos = [];
+  items.forEach((n, i) => {
+    const fs = elItemFields(n, i), asset = String(v[K(n,"asset")] || "").trim() || `Item ${i + 1}`;
+    heading(`Item ${i + 1}: ${elName(v, n)}`, 13);
+    table({body:[["Item type", v[K(n,"type")]], ["Make and model", v[K(n,"make")]], ["Serial number", v[K(n,"serial")]], ["Equipment class", v[K(n,"class")]], ["Kept at / vehicle", v[K(n,"keptAt")] || v.location]].filter(r => String(r[1] || "").trim())});
+    const row = (f, extra) => { const a = v[f.id] || "–", note = String(v[f.id + "Note"] || "").trim();
+      return a === "Fail" ? [{content:f.check, styles:{textColor:RED, fontStyle:"bold"}}, {content:"FAIL", styles:{textColor:RED, fontStyle:"bold", fillColor:PINK}}, ...extra.map(x => ({content:x, styles:{fillColor:PINK, textColor:RED}})), {content:note, styles:{textColor:RED, fillColor:PINK}}]
+        : [f.check, a, ...extra, note]; };
+    const checks = fs.filter(f => f.pf && !f.test && f.cond(v)), tests = fs.filter(f => f.pf && f.test && f.cond(v));
+    if (checks.length) table({head:[["Check", "Result", "Comment"]], body:checks.map(f => row(f, [])), columnStyles:{0:{cellWidth:70, fontStyle:"bold"}, 1:{cellWidth:22}}});
+    if (tests.length){
+      const tb = fs.find(f => f.id === K(n, "testedBy"));
+      table({head:[["Test", "Result", "Reading", "Comment"]], body:tests.map(f => { const rf = fs.find(g => g.id === f.id + "R"); return row(f, [rf && v[rf.id] !== "" && v[rf.id] != null ? `${v[rf.id]} ${rf.unit}` : ""]); })
+        .concat(v[K(n,"testedBy")] ? [[{content:`Tested by: ${v[K(n,"testedBy")]}`, colSpan:4}]] : []), columnStyles:{0:{cellWidth:60, fontStyle:"bold"}, 1:{cellWidth:22}, 2:{cellWidth:32}}});
+    }
+    fs.filter(f => f.type === "photos" && f.cond(v)).forEach(f => (v[f.id] || []).forEach(p => photos.push({img:p, label:`${asset} – ${f.photoLabel}`})));
+  });
+  // Out of service list and summary
+  heading("Out of service");
+  if (o) table({head:[["Item", "Faults", "Where it's been put", "Action needed"]], body:c.out.map(n => [elName(v, n), elFails(v, n).map(f => `${f.check}: ${String(v[f.id + "Note"] || "").trim()}`).join("\n"),
+      v[K(n,"putAt")] || "", v[K(n,"action")] === "Other" ? (v[K(n,"actionOther")] || "Other") : (v[K(n,"action")] || "")]),
+    styles:Object.assign({}, base.styles, {textColor:RED}), columnStyles:{0:{cellWidth:40, fontStyle:"bold"}}});
+  else table({body:[["Out of service", "None"]]});
+  const sum = [["Reported to", v.reportedTo], ["General comments", v.comments]].filter(r => String(r[1] || "").trim());
+  if (sum.length) table({body:sum});
+  // Photos, two per row, labelled with the asset ID and check
+  if (photos.length){
+    const colW = (W - 2*M - 6) / 2; let col = 0, rowH = 0;
+    if (y + 80 > H - 16){ doc.addPage(); y = 20; }
+    heading("Photos"); y += 2;
+    photos.forEach(ph => {
+      let props; try{ props = doc.getImageProperties(ph.img); }catch(e){ return; }
+      let w = colW, h = w * props.height / props.width; if (h > 90){ h = 90; w = h * props.width / props.height; }
+      if (y + h + 6 > H - 16){ doc.addPage(); y = 20; col = 0; rowH = 0; }
+      const x = M + col * (colW + 6);
+      doc.setFont("helvetica","bold"); doc.setFontSize(8.5); doc.setTextColor(...ink); doc.text(doc.splitTextToSize(ph.label, colW)[0], x, y + 3);
+      try{ doc.addImage(ph.img, "JPEG", x, y + 5, w, h); }catch(e){}
+      rowH = Math.max(rowH, h + 5);
+      if (col === 1){ y += rowH + 6; rowH = 0; col = 0; } else col = 1;
+    });
+    if (col === 1) y += rowH + 6;
+  }
+  // Signatures
+  const sigs = [["Inspector", v.inspector, (v.inspectorSig || []).find(x => x.sig)], ["Competent person", v.competent, (v.competentSig || []).find(x => x.sig)]]
+    .filter(r => r[2] || (r[0] !== "Inspector" && String(r[1] || "").trim()));
+  if (sigs.length){ heading("Sign-off");
+    table({body:sigs.map(r => [`${r[0]}: ${String(r[1] || "").trim()}`, {content:r[2] ? "" : "Not signed", styles:{minCellHeight:20}}]),
+      didDrawCell: cc => { if (cc.section !== "body" || cc.column.index !== 1) return; const s = sigs[cc.row.index][2]; if (!s) return;
+        try{ const p = doc.getImageProperties(s.sig); let h = cc.cell.height - 3, w = h * p.width / p.height; if (w > cc.cell.width - 4){ w = cc.cell.width - 4; h = w * p.height / p.width; } doc.addImage(s.sig, "PNG", cc.cell.x + 2, cc.cell.y + 1.5, w, h); }catch(e){} }}); }
+  // Footer
+  const d = new Date(), hh = d.getHours(), sent = `${dmy(todayISO())} ${hh % 12 || 12}:${pad2(d.getMinutes())} ${hh < 12 ? "am" : "pm"}`;
+  const title = `Electrical Items Test - ${String(v.location || "").trim()} - ${dmy(v.date)}`, pages = doc.getNumberOfPages();
+  for (let i = 1; i <= pages; i++){
+    doc.setPage(i); doc.setFont("helvetica","normal"); doc.setFontSize(7); doc.setTextColor(120,120,115);
+    doc.text(title, 10, 7);
+    doc.text(`Sent from NZCS Forms on ${sent} by ${String(v.inspector || "").trim()}`, 10, H - 7);
     doc.text(`Page ${i} of ${pages}`, W - 10, H - 7, {align:"right"});
   }
   return {doc, title};
