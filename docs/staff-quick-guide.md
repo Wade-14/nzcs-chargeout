@@ -80,11 +80,11 @@ The form starts with 3 material boxes; **+ Add material** adds more. Pick each m
 | Feratox bio bags | units | Diluted chemical – glyphosate | litres |
 | High strength brodifacoum (HSB) | kg | Diluted chemical – other (type the chemical) | litres |
 | Sentry | units | Cut and paste gel | grams |
-|  |  | Glyphosate gel | grams |
-| Sentry Plus | units | Plants – NZCS supply | units |
-| Pre-feed | kg | Plants – other nursery supply (type the nursery and plants) | units |
-| Other (type it) | your own | Fertiliser | type amount and unit |
-|  |  | Other (type it) | your own |
+| Sentry Plus | units | Glyphosate gel | grams |
+| Pre-feed | kg | Plants – NZCS supply | units |
+| Small calibre rifle rounds | rounds | Plants – other nursery supply (type the nursery and plants) | units |
+| Large calibre rifle rounds | rounds | Fertiliser | type amount and unit |
+| Other (type it) | your own | Other (type it) | your own |
 
 ## Firearm Monthly Check
 
