@@ -831,7 +831,8 @@ FORMS.jobSheet = {
   sendTo: ["team@nzconservation.nz", "operations@nzconservation.nz", "dave@nzconservation.nz"],
   sendToLabel: "Wade, Gareth and Dave",
   icon: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 3h6v3H9z"/><path d="M8.5 10.5h7M8.5 14h7M8.5 17.5h4"/>',
-  titleFrom: v => `${(v.client || "").trim() || (v.trading || "").trim() || "Job sheet"} ${dmy(v.date)}`,
+  // Date, client name, trading name (Wade, 11-12-2026): "NZCS Job Sheet - 11-12-2026 - John Smith - Smith Farms Ltd"
+  titleFrom: v => `${[v.client, v.trading].map(x => String(x || "").trim()).filter(Boolean).join(" - ") || "Job sheet"} ${dmy(v.date)}`,
   sections: [
     { title: "Client", fields: [
       { id:"client", type:"text", label:"Client name", required:true },
