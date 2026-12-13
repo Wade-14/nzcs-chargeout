@@ -27,6 +27,10 @@ NZCS Forms is our app for filling in work forms on your phone. Each form becomes
 3. **Allow location and camera** when the phone asks. Location fills in addresses; the camera is for photos.
 4. **To share the app** with a new staff member, tap **☰** on the home screen, then **Share the app**. It sends the link, the code and these install steps.
 
+![The NZCS Forms home screen with its folders](images/home-screen.png)
+
+*The home screen. Tap a folder to see its forms. Coloured badges show jobs in progress and forms already started.*
+
 **Getting updates:** when the office changes a form, fully close the app (swipe it away) and open it again.
 
 ## Filling in a form
@@ -57,13 +61,21 @@ There are two Charge Outs in the **Charge Out Forms** folder: **Charge Out – P
     - **Yes:** the job is finished. Tap **Send PDF** to send one PDF with every day.
 4. Pick your name under **Filled in by** and sign.
 
-To add a day to an existing job, open **Jobs in progress** and tap the job, then **Add day**. To fix a past day, use its **Edit** button. Only managers can delete a job. A Charge Out you're filling in stays on your phone even if the app is closed.
+![Charge Out with two people ticked and a row of hours for each](images/charge-out-hours.png)
+
+*Tick everyone under People on site. Each person then gets their own row under Hours & travel for hours worked and hours travelled.*
+
+To add a day to an existing job, open **Jobs in progress** and tap the job, then **+ Add today's day**. To fix a past day, use its **Edit** button. Only managers can delete a job. A Charge Out you're filling in stays on your phone even if the app is closed.
+
+![Jobs in progress list, and an open job with its days and the Add today's day button](images/jobs-in-progress.png)
+
+*Left: Jobs in progress. Right: tap a job to see the days already logged, then tap + Add today's day.*
 
 ### Hours: type them, or track the time
 
 Typing hours is always fine, and on **Pest Control** it's the usual way. Tracking is optional: on Pest Control tap **track time instead**; on Environmental Enhancement tap **Start tracking time now**.
 
-1. At the start of the day, type the job name (or open the job from Jobs in progress and tap Add day), then start tracking. You can close the app.
+1. At the start of the day, type the job name (or open the job from Jobs in progress and tap + Add today's day), then start tracking. You can close the app.
 2. At the end of the day, open **Jobs in progress → Days being tracked** on any crew phone, tap the job, tick who worked and tap **Stop tracking time**.
 3. Type any **break** in minutes and each person's **travel**. Hours worked fill in by themselves: total time (to the nearest quarter hour) minus break, minus that person's travel.
 4. Finish the form and save as usual.
@@ -134,6 +146,10 @@ The app opens and forms can be filled in with no signal. **Sending, saving and s
 | Charge Out: Start / Stop tracking time | Records the time | Needs signal. Try again when you have it, or just type the hours |
 
 **Out of reception, just send it.** When you tap **Send PDF** (or **Finish job** on a Charge Out, or **Submit report** on an incident report) with no signal, the form is saved in the **Outbox** on your phone. The home screen shows "forms waiting to send". It sends by itself the next time the app is open with signal; you'll see "Sent from the Outbox". On iPhone, open the app once you're back in reception so it can send.
+
+![Form sent pop-up with a green tick, and the No signal Outbox pop-up](images/send-popups.png)
+
+*Green tick: the form has gone. Amber: no signal, so it's waiting in the Outbox and will send by itself once the app is open with signal. Both are fine.*
 
 Charge Out days saved with **Job complete: No** still need signal: your day stays on the phone, tap Save again when you have signal. Until a form is sent or in the Outbox, don't close the app fully, or the form is wiped.
 
