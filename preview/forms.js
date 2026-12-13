@@ -271,9 +271,16 @@ const FORMS = {
         { id:"wofDue", type:"choice", options:YN, alertIf:"Yes", label:"WOF due?" },
         { id:"regoDue", type:"choice", options:YN, alertIf:"Yes", label:"Registration due?" },
         { id:"serviceDue", type:"choice", options:YN, alertIf:"Yes", label:"Service due?" },
-        { id:"kmToService", type:"number", label:"KMs left before service is due" },
+        // Service km (Wade, 14-12-2026): current odometer and service due km; the app works out the km left
+        { id:"odometer", type:"number", label:"Current odometer reading (km)" },
+        { id:"serviceKm", type:"number", label:"Next service due at (km)" },
+        { type:"derived", label:"Service status", alertWhen:v => { const o = parseFloat(v.odometer), d = parseFloat(v.serviceKm); return isFinite(o) && isFinite(d) && d - o <= 0; }, compute:v => {
+            const o = parseFloat(v.odometer), d = parseFloat(v.serviceKm);
+            if (!isFinite(o) || !isFinite(d)) return "";
+            const left = Math.round(d - o);
+            return left > 0 ? `${left.toLocaleString("en-NZ")} km until service` : left === 0 ? "Service due now" : `Service overdue by ${(-left).toLocaleString("en-NZ")} km`;
+          } },
         { id:"ruc", type:"choice", options:YN, alertIf:"No", label:"Road user charges (mileage) up to date?" },
-        { id:"odometer", type:"number", label:"Odometer reading (speedo)" },
         { id:"photoRego", type:"photos", label:"Photo of registration and road user charges" },
         { id:"photoWof", type:"photos", label:"Photo of service sticker and WOF" },
         { id:"tyrePressureChecked", type:"choice", options:YN, alertIf:"No", label:"Tyre pressures checked?" },
@@ -373,6 +380,9 @@ const FORMS = {
     ],
   },
 };
+// Vehicle check: a problem answer (alertIf) asks "What needs attention?" underneath (Wade, 14-12-2026)
+FORMS.vehicle.sections.forEach(sec => { sec.fields = sec.fields.flatMap(f => f.type === "choice" && f.alertIf != null
+  ? [Object.assign(f, {noteId: f.id + "Note"}), { id: f.id + "Note", type:"textarea", label:"What needs attention?", required:true, showIf: v => v[f.id] === f.alertIf }] : [f]); });
 /* Incident / accident report: the employee's part is submitted and stored; a manager completes the investigation. */
 const INCIDENT_EMPLOYEE = [
   { title: "Employee details", fields: [
@@ -1288,7 +1298,7 @@ function alertLabels(form, v){
   const out = [];
   form.sections.forEach(s => s.fields.forEach(f => {
     if (f.showIf && !f.showIf(v)) return;
-    if (isAlert(f, v)) out.push(`${f.label.replace(/\?$/, "")}: ${answerText(f, v)}${f.alertWhen && (f.type === "date" || f.type === "month") ? " (expired)" : ""}`);
+    if (isAlert(f, v)) out.push(`${f.label.replace(/\?$/, "")}: ${answerText(f, v)}${f.alertWhen && (f.type === "date" || f.type === "month") ? " (expired)" : ""}${f.noteId && String(v[f.noteId] || "").trim() ? " – " + String(v[f.noteId]).trim() : ""}`);
     if (f.type === "checklist" && f.alertUnticked) f.options.forEach(o => { if (!v[f.id].includes(o)) out.push(`${o}: not ticked`); });
     if (f.type === "derived" && f.alertWhen && f.alertWhen(v)) out.push(f.compute(v));
   }));
