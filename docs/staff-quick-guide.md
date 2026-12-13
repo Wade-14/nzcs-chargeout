@@ -99,6 +99,16 @@ The form starts with 3 material boxes; **+ Add material** adds more. Pick each m
 | Large calibre rifle rounds | rounds | Other (type it) | your own |
 | Other (type it) | your own |  |  |
 
+## PCA Property Possum Tracking
+
+In **Job Records**. A quick tally of the possums taken off a PCA property. It goes to Wade and Gareth.
+
+1. Fill in the **PCA name**, the date, the **farmer name** and the **trading name** (if there is one), and tick who's filling it in.
+2. Count the possums found under bait stations / bait bags or caught in traps with the big **+** and **−** buttons (or type the number).
+3. Sign and tap **Send PDF**.
+
+It saves on your phone as you go, so you can close the app and carry on later. Once it's sent, it starts blank again.
+
 ## Firearm Monthly Check
 
 In **Health & Safety Forms**. Do one form for **each firearm**, every month, and after any drop, fault or repair. It goes to Wade and Gareth.

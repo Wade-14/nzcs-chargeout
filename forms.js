@@ -1245,6 +1245,35 @@ FORMS.elec = {
   ],
 };
 
+// PCA Property Possum Tracking (Wade, 15-12-2026; renamed from Possum Kill Tracking the same day, Job Records): how many possums came off a PCA property, for the office's tally.
+FORMS.possum = {
+  staffField: "staff",
+  hash: "#possum-kill-tracking",
+  autosave: true,   // kept on this phone while it's filled in, so it survives closing the app (Wade, 15-12-2026)
+  title: "PCA Property Possum Tracking",
+  pdfTitle: "NZCS PCA Property Possum Tracking",
+  blurb: "PCA properties: how many possums were found under bait stations / bait bags or caught in traps.",
+  sendTo: ["team@nzconservation.nz", "operations@nzconservation.nz"],
+  sendToLabel: "Wade and Gareth",
+  icon: '<path d="M4 15c0-4 3.5-7 8-7s8 3 8 7"/><circle cx="9" cy="12.5" r=".6" fill="currentColor"/><circle cx="15" cy="12.5" r=".6" fill="currentColor"/><path d="M7 8.5L6 5l3 2M17 8.5l1-3.5-3 2"/><path d="M4 15h16v3H4z"/>',
+  titleFrom: v => `${[v.pca, v.farmer, v.trading].map(x => String(x || "").trim()).filter(Boolean).join(" - ") || "Possum kill tracking"} ${dmy(v.date)}`,
+  sections: [
+    { title: "Property", fields: [
+      { id:"pca", type:"text", label:"PCA name", required:true },
+      { id:"date", type:"date", label:"Date", today:true, required:true },
+      { id:"farmer", type:"text", label:"Farmer name", required:true },
+      { id:"trading", type:"text", label:"Trading name (if applicable)" },
+      { id:"staff", type:"people", label:"Staff filling out the form", other:true, required:true },
+      { id:"staffOther", type:"text", label:"Other staff (names)", showIf:v => (v.staff || []).includes("Other") },
+    ]},
+    { title: "Possums", fields: [
+      { id:"possums", type:"number", stepper:true, label:"How many possums were found under bait stations / bait bags or caught in traps?", required:true },
+    ]},
+    { title: "Sign off", fields: [
+      { id:"signatures", type:"signatures", label:"Signature", required:true },
+    ]},
+  ],
+};
 window.NZCS_ONEOFF = FORMS;
 
 /* ---------------- State (memory only) ---------------- */
@@ -1271,7 +1300,7 @@ const blankValues = form => {
 };
 const values = () => drafts[current];
 const isStarted = key => {
-  const v = drafts[key]; if (!v) return false;
+  const v = drafts[key]; if (!v) return !!(FORMS[key].autosave && autoLoad(key));
   const b = blankValues(FORMS[key]);
   return Object.keys(v).some(k => k !== "when" && JSON.stringify(v[k]) !== JSON.stringify(b[k]));
 };
@@ -1324,6 +1353,8 @@ function fieldHTML(form, f, v){
       // big:true = a tall box that grows as you type, so the whole entry stays in view (Job Sheet)
       return `<div class="field"><label for="${id}">${esc(f.label)}${req}</label><textarea id="${id}" data-g="${f.id}"${f.big ? ' class="big" data-grow="1"' : ""} placeholder="${esc(f.placeholder || "")}">${esc(v[f.id])}</textarea>${err}</div>`;
     case "number":
+      // stepper:true = big − and + buttons either side of the number (Possum tracking)
+      if (f.stepper) return `<div class="field"><label for="${id}">${esc(f.label)}${req}</label><div class="stepper"><button type="button" class="step-btn" data-step="-1" data-sf="${f.id}" aria-label="One less">−</button><input type="number" inputmode="numeric" min="0" step="1" id="${id}" data-g="${f.id}" value="${esc(v[f.id])}" placeholder="0"><button type="button" class="step-btn" data-step="1" data-sf="${f.id}" aria-label="One more">+</button></div>${err}</div>`;
       return `<div class="field"><label for="${id}">${esc(f.label)}${req}</label><input type="number" inputmode="decimal" min="0" step="any" id="${id}" data-g="${f.id}" value="${esc(v[f.id])}" placeholder="0">${err}</div>`;
     case "person": {
       const names = peopleList(form);
@@ -1505,6 +1536,18 @@ async function saveInvestigation(complete, btn){
     } else status("Saved. You can come back to it from the incident list.");
   }catch(err){ btn.disabled = false; status(err.offline ? "No signal. Try again when you have signal." : err.message, true); }
 }
+/* ---------- Autosave on this phone (form.autosave; PCA Property Possum Tracking, Wade 15-12-2026) ----------
+   The form is saved to localStorage as it's filled in, so closing the app doesn't lose it. Removed once it's sent or cleared. */
+const AUTO_KEY = k => "nzcs.autosave." + k;
+function autoSave(){
+  const form = current && FORMS[current]; if (!form || !form.autosave) return;
+  const v = values(); if (!v) return;
+  try{ if (v._sent) localStorage.removeItem(AUTO_KEY(current)); else localStorage.setItem(AUTO_KEY(current), JSON.stringify(draftData(form, v))); }catch(e){}
+}
+const autoDrop = k => { try{ localStorage.removeItem(AUTO_KEY(k)); }catch(e){} };
+const autoLoad = k => { try{ return JSON.parse(localStorage.getItem(AUTO_KEY(k)) || "null"); }catch(e){ return null; } };
+let autoT = null;
+const autoSoon = () => { if (current && FORMS[current] && FORMS[current].autosave){ clearTimeout(autoT); autoT = setTimeout(autoSave, 300); } };
 /* ---------- Drafts on this phone (Kill Sheet, Landowner Access Agreements; Wade 07-12-2026) ----------
    "Save as draft" keeps the answers in localStorage ("nzcs.formdrafts.<form>"), so they survive closing the app
    and work with no signal. Map pictures aren't kept (redrawn on open). A draft is removed once it's sent. */
@@ -1619,7 +1662,7 @@ const SB = (...a) => { if (window.NZCS_SENDBOX) window.NZCS_SENDBOX.show(...a); 
 const SB_OUTBOX = "It will send by itself next time the app is open with signal. You can carry on.";
 // "Clear form and exit" after a send: wipe this form and go back to its folder (or the incident page for an investigation).
 function clearAndExit(){
-  const key = current, form = FORMS[key];
+  const key = current, form = FORMS[key]; if (form.autosave) autoDrop(key);
   drafts[key] = blankValues(form); if (form.saveable || form.mode === "investigate") invContext = null;
   rerenderIfShapeChanged.last = null;
   const back = document.querySelector("#generic-home"); if (back) back.click(); else location.hash = "";
@@ -1792,12 +1835,15 @@ function bind(){
     if (t.id === "g-save-sheet") return saveSheet(t);
     if (t.id === "g-save-draft") return saveDraft(t);
     if (t.id === "g-sheet-done"){ window.NZCS_HOOKS.deleteJobSheet(invContext.sheetId).then(() => { invContext = null; $("#g-after").innerHTML = ""; status("Removed from Job sheets in progress."); }).catch(err => status(err.message, true)); return; }
+    const stp = t.closest("[data-step]");
+    if (stp){ const k = stp.dataset.sf, nv = Math.max(0, (parseInt(v[k], 10) || 0) + (+stp.dataset.step)); v[k] = String(nv);
+      const inp = $(`#g-${k}`); if (inp) inp.value = nv; const er = $(`#g-${k}-err`); if (er) er.hidden = true; autoSave(); return; }
     if (t.id === "g-share") return share();
     if (t.id === "g-another") return anotherForm();
     if (t.id === "g-pdf") return download();
     if (t.id === "g-mail"){ e.preventDefault(); location.href = mailHref(); return; }
     if (t.id === "g-clear"){ $("#g-clear-wrap").innerHTML = `<span class="confirm">Clear everything on this form? <button type="button" class="btn-small btn-primary" id="g-clear-yes">Clear</button><button type="button" class="btn-small" id="g-clear-no">Keep</button></span>`; return; }
-    if (t.id === "g-clear-yes"){ if (FORMS[current].saveable) invContext = null; if (FORMS[current].drafts) draftIds[current] = null; drafts[current] = blankValues(FORMS[current]); rerenderIfShapeChanged.last = null; render(); window.scrollTo(0,0); return; }
+    if (t.id === "g-clear-yes"){ if (FORMS[current].autosave) autoDrop(current); if (FORMS[current].saveable) invContext = null; if (FORMS[current].drafts) draftIds[current] = null; drafts[current] = blankValues(FORMS[current]); rerenderIfShapeChanged.last = null; render(); window.scrollTo(0,0); return; }
     if (t.id === "g-clear-no"){ $("#g-clear-wrap").innerHTML = `<button type="button" class="btn-small btn-ghost" id="g-clear">Clear form and start again</button>`; }
   });
   document.addEventListener("click", e => {
@@ -1814,6 +1860,7 @@ function bind(){
       if (t.dataset.cloud){ H().drafts.del(id).then(() => { delete cloudCache[key]; renderDraftInbox(true); }).catch(err => status(err.offline ? "No signal, so it can't be deleted right now." : err.message, true)); return; }
       putDrafts(key, draftsOf(key).filter(x => x.id !== id)); renderDraftInbox(); }
   });
+  ["input", "change", "click", "pointerup"].forEach(ev => host.addEventListener(ev, autoSoon));
   document.addEventListener("click", e => { document.querySelectorAll("#generic-body details.dd[open]").forEach(dd => { if (!dd.contains(e.target)) dd.open = false; }); });
   window.addEventListener("resize", () => { if (current) { clearTimeout(bind.t); bind.t = setTimeout(initSigs, 150); } });
 }
@@ -2263,7 +2310,7 @@ async function share(){
 }
 // After a send (or Outbox save): the form's own follow-up, and a "Check another firearm" button where the form has one.
 function afterSent(){
-  const form = FORMS[current]; if (form.afterSend) form.afterSend(values());
+  const form = FORMS[current]; if (form.afterSend) form.afterSend(values()); if (form.autosave) autoDrop(current);
   if (form.another && !$("#g-another")){ const st = $("#g-status"); if (st) st.insertAdjacentHTML("afterend", `<div class="btns"><button type="button" class="btn-hivis" id="g-another">${esc(form.another)}</button></div>`); }
 }
 const anotherBtn = () => FORMS[current].another ? {label: FORMS[current].another, fn: anotherForm} : null;
@@ -2283,7 +2330,8 @@ window.NZCS_FORMS_ENGINE = {
   forms: FORMS,
   // A form that was already sent starts fresh when opened again, so the next person never sees it.
   /* the shared drafts list is fetched fresh each time the form is opened */
-  open(key){ current = key; delete cloudCache[key]; if (!drafts[key] || drafts[key]._sent){ drafts[key] = blankValues(FORMS[key]); if (FORMS[key].drafts) draftIds[key] = null; } rerenderIfShapeChanged.last = null; render(); requestAnimationFrame(initSigs); },
+  open(key){ current = key; delete cloudCache[key]; if (!drafts[key] || drafts[key]._sent){ drafts[key] = blankValues(FORMS[key]); if (FORMS[key].drafts) draftIds[key] = null;
+      const saved = FORMS[key].autosave && autoLoad(key); if (saved) drafts[key] = Object.assign(drafts[key], saved); } rerenderIfShapeChanged.last = null; render(); requestAnimationFrame(initSigs); },
   // Open a form filled with answers from elsewhere (an incident being investigated)
   openWith(key, filled, ctx){ current = key; if (FORMS[key].drafts){ draftIds[key] = ctx && ctx.draftId ? {id: ctx.draftId, cloud: !!ctx.cloud} : null; ctx = null; } invContext = ctx || null; drafts[key] = Object.assign(blankValues(FORMS[key]), filled || {}); rerenderIfShapeChanged.last = null; render(); requestAnimationFrame(initSigs);
     // A saved job sheet keeps the GPS but not the map picture: draw it again.
