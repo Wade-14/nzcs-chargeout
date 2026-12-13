@@ -1245,6 +1245,34 @@ FORMS.elec = {
   ],
 };
 
+// Possum Kill Tracking (Wade, 15-12-2026, Job Records): how many possums came off a PCA property, for the office's tally.
+FORMS.possum = {
+  staffField: "staff",
+  hash: "#possum-kill-tracking",
+  title: "Possum Kill Tracking",
+  pdfTitle: "NZCS Possum Kill Tracking",
+  blurb: "PCA properties: how many possums were found under bait stations / bait bags or caught in traps.",
+  sendTo: ["team@nzconservation.nz", "operations@nzconservation.nz"],
+  sendToLabel: "Wade and Gareth",
+  icon: '<path d="M4 15c0-4 3.5-7 8-7s8 3 8 7"/><circle cx="9" cy="12.5" r=".6" fill="currentColor"/><circle cx="15" cy="12.5" r=".6" fill="currentColor"/><path d="M7 8.5L6 5l3 2M17 8.5l1-3.5-3 2"/><path d="M4 15h16v3H4z"/>',
+  titleFrom: v => `${[v.pca, v.farmer, v.trading].map(x => String(x || "").trim()).filter(Boolean).join(" - ") || "Possum kill tracking"} ${dmy(v.date)}`,
+  sections: [
+    { title: "Property", fields: [
+      { id:"pca", type:"text", label:"PCA name", required:true },
+      { id:"date", type:"date", label:"Date", today:true, required:true },
+      { id:"farmer", type:"text", label:"Farmer name", required:true },
+      { id:"trading", type:"text", label:"Trading name (if applicable)" },
+      { id:"staff", type:"people", label:"Staff filling out the form", other:true, required:true },
+      { id:"staffOther", type:"text", label:"Other staff (names)", showIf:v => (v.staff || []).includes("Other") },
+    ]},
+    { title: "Possums", fields: [
+      { id:"possums", type:"number", label:"How many possums were found under bait stations / bait bags or caught in traps?", required:true },
+    ]},
+    { title: "Sign off", fields: [
+      { id:"signatures", type:"signatures", label:"Signature", required:true },
+    ]},
+  ],
+};
 window.NZCS_ONEOFF = FORMS;
 
 /* ---------------- State (memory only) ---------------- */
