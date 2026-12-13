@@ -1245,12 +1245,12 @@ FORMS.elec = {
   ],
 };
 
-// Possum Kill Tracking (Wade, 15-12-2026, Job Records): how many possums came off a PCA property, for the office's tally.
+// PCA Property Possum Tracking (Wade, 15-12-2026; renamed from Possum Kill Tracking the same day, Job Records): how many possums came off a PCA property, for the office's tally.
 FORMS.possum = {
   staffField: "staff",
   hash: "#possum-kill-tracking",
-  title: "Possum Kill Tracking",
-  pdfTitle: "NZCS Possum Kill Tracking",
+  title: "PCA Property Possum Tracking",
+  pdfTitle: "NZCS PCA Property Possum Tracking",
   blurb: "PCA properties: how many possums were found under bait stations / bait bags or caught in traps.",
   sendTo: ["team@nzconservation.nz", "operations@nzconservation.nz"],
   sendToLabel: "Wade and Gareth",
