@@ -76,7 +76,7 @@ To add a day to an existing job, open **Jobs in progress** and tap the job, then
 Typing hours is always fine, and on **Pest Control** it's the usual way. Tracking is optional: on Pest Control tap **track time instead**; on Environmental Enhancement tap **Start tracking time now**.
 
 1. At the start of the day, type the job name (or open the job from Jobs in progress and tap + Add today's day), then start tracking. You can close the app.
-2. At the end of the day, open **Jobs in progress → Days being tracked** on any crew phone, tap the job, tick who worked and tap **Stop tracking time**.
+2. At the end of the day, open **Jobs in progress → Days being tracked** on the phone that started it (a tracked day only shows on that phone until it's saved), tap the job, tick who worked and tap **Stop tracking time**.
 3. Type any **break** in minutes and each person's **travel**. Hours worked fill in by themselves: total time (to the nearest quarter hour) minus break, minus that person's travel.
 4. Finish the form and save as usual.
 

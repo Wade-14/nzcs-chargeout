@@ -838,9 +838,15 @@ const hoursOf = (d, p, k) => ((d.hours[p] || {})[k] ?? "");
 const totalOf = (d, k) => d.people.reduce((s,p) => s + n(hoursOf(d,p,k)), 0);
 
 /* ---------- time tracking (Environmental Enhancement only) ----------
-   Start saves a timer online; any crew phone can open it from Jobs in progress and tap Stop.
+   Start saves a timer online, but a tracked day belongs to the phone that started it (Wade, 15-12-2026: other
+   people's tracking was showing on everyone's phone): only this phone lists it, opens it and can clear it. Once the
+   day is saved to Jobs in progress it's shared with everyone as usual. "nzcs.mytimers" = ids started on this phone.
    Hours worked = (stop - start - break), rounded to the nearest quarter hour, minus each person's travel. */
 const tracks = () => !!CO_KINDS[CO].tracking && state.mode !== "editDay";
+const MY_TIMERS = "nzcs.mytimers";
+const myTimers = () => store.get(MY_TIMERS, []) || [];
+const isMine = id => myTimers().includes(id);
+const addMine = id => store.set(MY_TIMERS, myTimers().concat(id));
 const clock = iso => { const d = new Date(iso), h = d.getHours(); return `${h % 12 || 12}:${String(d.getMinutes()).padStart(2, "0")} ${h < 12 ? "am" : "pm"}`; };
 const hhmm = iso => { const d = new Date(iso); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 // "07:30" on the day tracking started -> ISO time
@@ -870,7 +876,7 @@ function renderTrack(){
   }
   if (!state.timerId){
     html = `<div class="row"><button type="button" class="btn-primary" id="btn-track-start">Start tracking time now</button></div>
-      <span class="hint">${state.mode === "addDay" ? "Starts the clock for this day." : "Type the job name, then start."} You can close the app. At the end of the day, open it from Jobs in progress and tap Stop.</span>`;
+      <span class="hint">${state.mode === "addDay" ? "Starts the clock for this day." : "Type the job name, then start."} You can close the app. At the end of the day, open it from Jobs in progress on this phone and tap Stop.</span>`;
   } else if (!state.stoppedAt){
     html = `<span>Tracking since <b class="big">${esc(clock(state.startedAt))}</b> · <span id="track-elapsed">${esc(hrsMins(Date.now() - new Date(state.startedAt)))}</span> so far</span>
       <div class="row"><label for="f-track-start" style="margin:0">Started at</label><input type="time" id="f-track-start" value="${hhmm(state.startedAt)}"><span class="hint">Change it if Start was tapped late.</span></div>
@@ -895,7 +901,7 @@ async function startTracking(){
   const btn = $("#btn-track-start"); btn.disabled = true; trackStatus("Starting…");
   try{
     const {timer} = await api("POST", "/api/timers", {kind:CO, job_name:state.mode === "new" ? state.job.trim() : state.jobName, job_id:state.mode === "addDay" ? state.jobId : null});
-    state.timerId = timer.id; state.startedAt = timer.started_at; state.stoppedAt = ""; trackMsg = ""; save(); renderTrack(); loadJobs();
+    addMine(timer.id); state.timerId = timer.id; state.startedAt = timer.started_at; state.stoppedAt = ""; trackMsg = ""; save(); renderTrack(); loadJobs();
     trackStatus("Tracking started. You can close the app now.");
   }catch(err){ btn.disabled = false; trackStatus(err.offline ? "Starting the clock needs signal. Try again when you have signal." : err.message, true); }
 }
@@ -926,7 +932,8 @@ async function changeTrackTime(el){
   }
 }
 // Clearing a form that was being tracked also removes its tracked day, so it doesn't linger in Days being tracked.
-function dropTimer(){ const tid = state.timerId; if (tid) api("DELETE", `/api/timers/${tid}`).then(loadJobs).catch(() => {}); }
+// Only a tracked day started on this phone is deleted; anyone else's is just let go from this form.
+function dropTimer(){ const tid = state.timerId; if (tid && isMine(tid)) api("DELETE", `/api/timers/${tid}`).then(loadJobs).catch(() => {}); }
 // Load a tracked day from Jobs in progress onto this phone.
 async function openTimer(t){
   finished = null; clearSig(true); trackMsg = "";
@@ -1080,7 +1087,7 @@ form.addEventListener("click", e => {
   if (id === "btn-track-stop") return stopTracking();
   if (id === "btn-track-cancel"){ $("#track-cancel-wrap").innerHTML = `<span class="confirm">${state.stoppedAt ? "Delete this tracked day? It's removed from Days being tracked." : "Cancel tracking for this day?"} <button type="button" class="btn-small btn-danger" id="btn-track-cancel-yes">${state.stoppedAt ? "Delete" : "Cancel tracking"}</button><button type="button" class="btn-small" id="btn-track-keep">Keep</button></span>`; return; }
   if (id === "btn-track-keep") return renderTrack();
-  if (id === "btn-track-cancel-yes"){ const tid = state.timerId; state.timerId = null; state.startedAt = ""; state.stoppedAt = ""; save(); renderTrack(); api("DELETE", `/api/timers/${tid}`).then(loadJobs).catch(() => {}); return; }
+  if (id === "btn-track-cancel-yes"){ dropTimer(); state.timerId = null; state.startedAt = ""; state.stoppedAt = ""; save(); renderTrack(); return; }
   if (id === "btn-share") return sharePdf();
   if (id === "btn-pdf") return downloadPdf();
   if (id === "btn-copy") return copyEmail();
@@ -1099,7 +1106,7 @@ $("#new-wrap").addEventListener("click", e => {
   const w = $("#new-wrap");
   if (e.target.id === "btn-new"){
     if (isEmpty(state) && state.mode === "new"){ finished = null; store.del(FIN()); resetForm(); return; }
-    w.innerHTML = `<span class="confirm">Clear this form?${state.timerId ? " Its tracked time is deleted too." : ""} <button type="button" id="btn-new-yes" class="btn-small btn-primary">Clear</button><button type="button" id="btn-new-no" class="btn-small">Keep</button></span>`;
+    w.innerHTML = `<span class="confirm">Clear this form?${state.timerId && isMine(state.timerId) ? " Its tracked time is deleted too." : ""} <button type="button" id="btn-new-yes" class="btn-small btn-primary">Clear</button><button type="button" id="btn-new-no" class="btn-small">Keep</button></span>`;
   } else if (e.target.id === "btn-new-yes"){ dropTimer(); finished = null; store.del(FIN()); resetForm(); w.innerHTML = newBtn; }
   else if (e.target.id === "btn-new-no"){ w.innerHTML = newBtn; }
 });
@@ -1198,9 +1205,10 @@ async function loadJobs(){
   try{
     const [res, tm] = await Promise.all([api("GET", "/api/jobs?status=open"), api("GET", "/api/timers").catch(() => null)]);
     if (tm){
-      allTimers = tm.timers; timersCache = allTimers.filter(t => t.kind === CO);
+      allTimers = tm.timers.filter(t => isMine(t.id)); timersCache = allTimers.filter(t => t.kind === CO);   // only days tracked on this phone
+      store.set(MY_TIMERS, myTimers().filter(id => tm.timers.some(t => t.id === id)));   // forget ones saved or cancelled
       // A tracked day saved or cancelled on another phone: drop it from this phone's form.
-      if (state.timerId && !tm.timers.some(t => t.id === state.timerId)){ state.timerId = null; state.startedAt = ""; state.stoppedAt = ""; trackMsg = "This tracked day was saved or cancelled on another phone."; save(); renderTrack(); }
+      if (state.timerId && !tm.timers.some(t => t.id === state.timerId)){ state.timerId = null; state.startedAt = ""; state.stoppedAt = ""; trackMsg = "This tracked day was saved or cancelled."; save(); renderTrack(); }
     }
     allJobs = res.jobs; jobsCache = allJobs.filter(j => kindOf(j) === CO); if (res.role && auth && auth.role !== res.role){ auth.role = res.role; store.set(AUTH_KEY, auth); $("#role-pill").hidden = auth.role !== "manager"; document.body.classList.toggle("is-manager", isManager()); }
     $("#jobs-count").textContent = jobsCache.length + timersCache.length;
@@ -1223,7 +1231,7 @@ function renderJobsList(error){
     (timersCache.length ? `<h3 style="margin:4px 0 8px">Days being tracked</h3><div class="jobs-list" style="margin-bottom:14px">` + timersCache.map(t => `<button type="button" class="job-card tracking" data-timer="${t.id}">
         <span class="tag">${t.stopped_at ? `Stopped · ${esc(clock(t.started_at))} – ${esc(clock(t.stopped_at))}` : `Tracking since ${esc(clock(t.started_at))}`}${new Date(t.started_at).toDateString() !== new Date().toDateString() ? " " + esc(dmy(t.started_at.slice(0,10))) : ""}</span>
         <span class="jn">${esc(t.job_name)}</span>
-        <span class="meta">${t.id === state.timerId ? "Open on this phone" : "Tap to open on this phone and finish the day"}</span>
+        <span class="meta">${t.id === state.timerId ? "Open on this phone" : "Tap to open it and finish the day"}</span>
       </button>`).join("") + `</div>` : "") +
     (jobsCache.length ? `<div class="jobs-list">` + jobsCache.map(j => `<button type="button" class="job-card" data-job="${j.id}">
         <span class="tag">${plural(j.day_count, "day")} logged</span>
