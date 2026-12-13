@@ -42,7 +42,7 @@ All forms work the same way: fill in top to bottom, sign, then tap **Send PDF**.
 - **Location:** tap **Use my location** to fill in the address and a map. Or type the address.
 - **Photos:** **Take photo** opens the camera; **Choose from gallery** picks one you already took.
 - **Signatures:** pick your name, then sign in the box with your finger. Tap **Clear** to redo it.
-- **Red answers on checks** (vehicle, quad, trailer, visitor, audits) mean something needs attention. It's still OK to send; the office sees them in a red box at the top of the PDF.
+- **Red answers on checks** (vehicle, quad, trailer, visitor, audits) mean something needs attention. It's still OK to send; the office sees them in a red box at the top of the PDF. On the **Vehicle Check**, a red answer opens a **What needs attention?** box underneath: say what's wrong before you send. Type the **current odometer** and the **km the next service is due**, and the app shows how many km are left (red if it's overdue).
 - **A half-filled form is kept while the app stays open.** The folder shows **Form started**. If you close the app fully, the form is wiped (Charge Out is the exception, see below).
 - **Clear form and start again** wipes the form once you've sent it.
 
