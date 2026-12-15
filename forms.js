@@ -620,6 +620,7 @@ FORMS.poison = {
 /* Landowner access agreement (PCA properties). A "Discussed" tick per activity shows its follow-up questions. */
 const DISC = ["Discussed"];
 const disc = id => v => v[id] === "Discussed";
+const accessName = (v, fallback) => [String(v.pca || "").trim() || fallback, String(v.signee || v.ownerName || "").trim()].filter(Boolean).join(" - ");
 FORMS.access = {
   hash: "#access-agreement",
   drafts: true,   // pre-filled at the office, finished with the landowner (Wade, 07-12-2026); the Non-PCA copy inherits it
@@ -632,7 +633,8 @@ FORMS.access = {
   sendTo: ["team@nzconservation.nz", "operations@nzconservation.nz", "dave@nzconservation.nz"],
   sendToLabel: "Wade, Gareth and Dave",
   icon: '<path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><path d="M9.5 14.5l2 2 3.5-4"/>',
-  titleFrom: v => `${v.pca || "PCA"} ${dmy(v.date || "")}`.trim(),
+  // File name / subject: PCA (or area) name and the landowner name (Wade, 15-12-2026)
+  titleFrom: v => `${accessName(v, "PCA")} ${dmy(v.date || "")}`.trim(),
   sections: [
     { title: "Agreement details", fields: [
       { id:"pca", type:"text", label:"PCA name", required:true },
@@ -703,7 +705,7 @@ FORMS.accessOther = (() => {
     title: "Landowner Access Agreement for Non-PCA Properties",
     pdfTitle: "NZCS Landowner Access Agreement (Non-PCA)",
     blurb: "Landowner permission for work on properties not in a PCA, with activities discussed and signature.",
-    titleFrom: v => `${v.pca || "Property"} ${dmy(v.date || "")}`.trim(),
+    titleFrom: v => `${accessName(v, "Property")} ${dmy(v.date || "")}`.trim(),
   });
   f.sections = FORMS.access.sections.map(sec => Object.assign({}, sec, { fields: sec.fields.map(fl => {
     if (fl.id === "pca") return Object.assign({}, fl, { label: "Property name" });
