@@ -1772,6 +1772,8 @@ function initSigs(){
     if (!r.width) return;
     c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr);
     const ctx = c.getContext("2d"); ctx.setTransform(dpr,0,0,dpr,0,0); ctx.lineWidth = 2.4; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = "#15211a";
+    // White painted into the drawing itself, so ink and paper stay opposite even if the phone forces dark colours
+    ctx.save(); ctx.setTransform(1,0,0,1,0,0); ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, c.width, c.height); ctx.restore();
     const item = values()[c.dataset.gsig][+c.dataset.i];
     if (item.sig){ const img = new Image(); img.onload = () => ctx.drawImage(img, 0, 0, r.width, r.height); img.src = item.sig; }
     let drawing = false;
