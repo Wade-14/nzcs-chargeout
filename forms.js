@@ -757,6 +757,7 @@ function jobSheetFromAccess(v){
   const data = jobSheetData(current, v);
   if (isStarted("jobSheet") && !(drafts.jobSheet && drafts.jobSheet._sent) && !confirm("You already have a job sheet started. Replace it with this one?")) return;
   drafts.jobSheet = Object.assign(blankValues(FORMS.jobSheet), data); invContext = null;
+  try{ localStorage.setItem(AUTO_KEY("jobSheet"), JSON.stringify(draftData(FORMS.jobSheet, drafts.jobSheet))); }catch(e){}
   location.hash = "#job-sheet";
 }
 FORMS.visitor = {
@@ -875,6 +876,7 @@ FORMS.jobSheet = {
   pdfTitle: "NZCS Job Sheet",
   managerOnly: true,
   saveable: true,
+  autosave: true,   // kept on this phone as it's filled in, so closing the app doesn't lose it (Wade, 17-12-2026)
   blurb: "Plan a job on site: client details, job description, materials, equipment and notes. Managers only.",
   pickTo: [
     {name:"Wade", email:"team@nzconservation.nz"},
@@ -1685,7 +1687,7 @@ async function saveSheet(btn){
   btn.disabled = true; status("Saving…");
   try{
     const id = await window.NZCS_HOOKS.saveJobSheet(invContext && invContext.sheetId, String(v.client).trim(), data);
-    invContext = {sheetId: id}; btn.disabled = false; btn.textContent = "Save changes";
+    invContext = {sheetId: id}; v._sheetId = id; autoSave(); btn.disabled = false; btn.textContent = "Save changes";
     status("Saved to Job sheets in progress. Any manager can open it from the Job Sheet page.");
   }catch(err){ btn.disabled = false; status(err.offline ? "No signal, so it isn't saved yet. Keep the app open and tap Save again when you have signal." : err.message, true); }
 }
@@ -1877,7 +1879,7 @@ function bind(){
     if (t.dataset.gto !== undefined){ const k = +t.dataset.gto, list = v._to || (v._to = []); v._to = list.includes(k) ? list.filter(x => x !== k) : list.concat(k); t.setAttribute("aria-pressed", String(v._to.includes(k))); return; }
     if (t.id === "g-save-sheet") return saveSheet(t);
     if (t.id === "g-save-draft") return saveDraft(t);
-    if (t.id === "g-sheet-done"){ window.NZCS_HOOKS.deleteJobSheet(invContext.sheetId).then(() => { invContext = null; $("#g-after").innerHTML = ""; status("Removed from Job sheets in progress."); }).catch(err => status(err.message, true)); return; }
+    if (t.id === "g-sheet-done"){ window.NZCS_HOOKS.deleteJobSheet(invContext.sheetId).then(() => { invContext = null; delete values()._sheetId; autoSave(); $("#g-after").innerHTML = ""; status("Removed from Job sheets in progress."); }).catch(err => status(err.message, true)); return; }
     const stp = t.closest("[data-step]");
     if (stp){ const k = stp.dataset.sf, nv = Math.max(0, (parseInt(v[k], 10) || 0) + (+stp.dataset.step)); v[k] = String(nv);
       const inp = $(`#g-${k}`); if (inp) inp.value = nv; const er = $(`#g-${k}-err`); if (er) er.hidden = true; autoSave(); return; }
@@ -2375,9 +2377,9 @@ window.NZCS_FORMS_ENGINE = {
   // A form that was already sent starts fresh when opened again, so the next person never sees it.
   /* the shared drafts list is fetched fresh each time the form is opened */
   open(key){ current = key; delete cloudCache[key]; if (!drafts[key] || drafts[key]._sent){ drafts[key] = blankValues(FORMS[key]); if (FORMS[key].drafts) draftIds[key] = null;
-      const saved = FORMS[key].autosave && autoLoad(key); if (saved) drafts[key] = Object.assign(drafts[key], saved); } rerenderIfShapeChanged.last = null; render(); requestAnimationFrame(initSigs); },
+      const saved = FORMS[key].autosave && autoLoad(key); if (saved){ drafts[key] = Object.assign(drafts[key], saved); if (FORMS[key].saveable) invContext = saved._sheetId ? {sheetId: saved._sheetId} : null; } } rerenderIfShapeChanged.last = null; render(); requestAnimationFrame(initSigs); },
   // Open a form filled with answers from elsewhere (an incident being investigated)
-  openWith(key, filled, ctx){ current = key; if (FORMS[key].drafts){ draftIds[key] = ctx && ctx.draftId ? {id: ctx.draftId, cloud: !!ctx.cloud} : null; ctx = null; } invContext = ctx || null; drafts[key] = Object.assign(blankValues(FORMS[key]), filled || {}); rerenderIfShapeChanged.last = null; render(); requestAnimationFrame(initSigs);
+  openWith(key, filled, ctx){ current = key; if (FORMS[key].drafts){ draftIds[key] = ctx && ctx.draftId ? {id: ctx.draftId, cloud: !!ctx.cloud} : null; ctx = null; } invContext = ctx || null; drafts[key] = Object.assign(blankValues(FORMS[key]), filled || {}); if (invContext && invContext.sheetId) drafts[key]._sheetId = invContext.sheetId; rerenderIfShapeChanged.last = null; render(); requestAnimationFrame(initSigs); autoSave();
     // A saved job sheet keeps the GPS but not the map picture: draw it again.
     FORMS[key].sections.forEach(sec => sec.fields.forEach(f => { const L = drafts[key][f.id]; if (f.type === "location" && L && L.lat && !L.map) makeMap(L.lat, L.lng).then(img => { if (img && current === key){ L.map = img; render(); } }); }));
   },
