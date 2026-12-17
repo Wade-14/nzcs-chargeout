@@ -620,7 +620,7 @@ FORMS.poison = {
 /* Landowner access agreement (PCA properties). A "Discussed" tick per activity shows its follow-up questions. */
 const DISC = ["Discussed"];
 const disc = id => v => v[id] === "Discussed";
-const accessName = (v, fallback) => [String(v.pca || "").trim() || fallback, String(v.signee || v.ownerName || "").trim()].filter(Boolean).join(" - ");
+const accessName = (v, fallback) => { const who = String(v.signee || v.ownerName || "").trim(); return [String(v.pca || "").trim() || (who ? "" : fallback), who].filter(Boolean).join(" - "); };
 FORMS.access = {
   hash: "#access-agreement",
   drafts: true,   // pre-filled at the office, finished with the landowner (Wade, 07-12-2026); the Non-PCA copy inherits it
@@ -635,10 +635,13 @@ FORMS.access = {
   icon: '<path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><path d="M9.5 14.5l2 2 3.5-4"/>',
   // File name / subject: PCA (or area) name and the landowner name (Wade, 15-12-2026)
   titleFrom: v => `${accessName(v, "PCA")} ${dmy(v.date || "")}`.trim(),
+  // After sending, managers are asked "Do you want to fill out a job sheet also?" (Wade, 17-12-2026)
+  offer: v => document.body.classList.contains("is-manager") ? {label:"Fill out a job sheet", ask:"Do you want to fill out a job sheet also?", fn:() => jobSheetFromAccess(v)} : null,
   sections: [
     { title: "Agreement details", fields: [
       { id:"pca", type:"text", label:"PCA name", required:true },
       { id:"signee", type:"text", label:"Landowner / occupier / signee name", required:true },
+      { id:"trading", type:"text", label:"Property name / trading name (if different from above)" },   // Wade, 17-12-2026
       { id:"contractor", type:"fixed", label:"Contractor", value:"Toby Haliday - NZ Conservation Services Ltd" },
       { id:"esStaff", type:"fixed", label:"ES staff", value:"Kaitlin McKenzie - 021 422 703, Raoul Thomas - 027 344 3526" },
       { id:"startDate", type:"date", label:"Agreed date we can work on the property from", required:true },
@@ -708,16 +711,54 @@ FORMS.accessOther = (() => {
     titleFrom: v => `${accessName(v, "Property")} ${dmy(v.date || "")}`.trim(),
   });
   f.sections = FORMS.access.sections.map(sec => Object.assign({}, sec, { fields: sec.fields.map(fl => {
-    if (fl.id === "pca") return Object.assign({}, fl, { label: "Property name" });
+    if (fl.id === "pca") return Object.assign({}, fl, { label: "Property name / trading name (if different from above)", required:false });
+    if (fl.id === "trading") return null;
     if (fl.id === "contractor") return Object.assign({}, fl, { value: "Toby Haliday - NZ Conservation Services Ltd, 027 319 7920" });
     if (fl.id === "esStaff") return { id:"nzcsStaff", type:"fixed", label:"NZ Conservation Services contractor details",
       value: "Operations Manager Gareth Coyle 027 278 2730, Wade McSoriley 027 344 3635, Tad Schultz 027 211 6188, David Walker 027 210 2179, Nigel Spencer 027 364 7091, Jonathan Poll 022 529 3044" };
     if (fl.type === "notice" && fl.title === "Permission") return Object.assign({}, fl, { text: "I give permission to the NZCS staff, their contractor and sub-contractors/employees named on this form, to enter onto my land to carry out the biosecurity activities as discussed and agreed with me. In giving this approval, I acknowledge that the contractor has an obligation to manage their own and their sub-contractors/employees Health and Safety while working on my property." });
     if (fl.type === "notice" && fl.title === "Disclosure") return Object.assign({}, fl, { text: "1. The landowner/occupier is responsible for making the contractor aware of any unusual hazards that would not normally be encountered on a farming property.\n2. The contractor acknowledges that they are responsible for damage to property due to their actions.\n3. Public Liability insurance ($2,000,000) - and hold a current policy and it includes rural forest and fire protection ($500,000).\n4. The contractor agrees to keep the landowner/occupier fully informed throughout the term of the work." });
     return fl;
-  })}));
+  }).filter(Boolean)}));
+  // Landowner / occupier / signee name first, then the property / trading name (Wade, 17-12-2026)
+  const top = f.sections[0].fields, ip = top.findIndex(x => x.id === "pca"), is = top.findIndex(x => x.id === "signee");
+  if (ip >= 0 && is > ip) top.splice(ip, 0, top.splice(is, 1)[0]);
   return f;
 })();
+// Access agreement -> job sheet: client, farm / trading name, phone, email, address; activities agreed (Yes) as the job
+// description; control details discussed and the landowner's hazards in the notes (Wade, 17-12-2026).
+const ACCESS_ACTS = [
+  ["trapDisc", "Possum trapping", "trapTypes", "trapOk"],
+  ["feratoxDisc", "Cyanide - Feratox pellets", null, "feratoxOk"],
+  ["pasteDisc", "Cyanide paste", null, "pasteOk"],
+  ["otherDisc", null, null, null],
+  ["baitDisc", "Possum bait station setup and baiting", "baitTypes", null],
+  ["hsbDisc", "High strength brodifacoum (HSB)", null, "hsbOk"],
+];
+const ACCESS_CTRL = [["farmDisc","Farming activities to note","farmNotes"],["treeDisc","Tree felling / harvesting planned","treeNotes"],["detailsDisc","Contractor's details left","detailsNotes"],
+  ["vehiclesDisc","Staff / contractor vehicles to be left on property","vehiclesNotes"],["recoveryDisc","Commercial feral animal recovery activity","recoveryNotes"],["ctrlOtherDisc","Other","ctrlOtherNotes"]];
+function jobSheetData(key, v){
+  const t = x => String(x || "").trim();
+  const acts = ACCESS_ACTS.filter(([d, , , ok]) => v[d] === "Discussed" && (!ok || v[ok] === "Yes")).map(([d, name, types]) => {
+    const nm = d === "otherDisc" ? (t(v.otherWhat) || "Other activity") : name, ty = types && (v[types] || []).length ? ` (${v[types].join(", ")})` : "";
+    return "- " + nm + ty; });
+  const ctrl = ACCESS_CTRL.filter(([d]) => v[d] === "Discussed").map(([, name, notes]) => "- " + name + (t(v[notes]) ? ": " + t(v[notes]) : ""));
+  const notes = [ctrl.length ? "Control details discussed:\n" + ctrl.join("\n") : "", t(v.unusualHazards) ? "Hazards noted by the landowner:\n" + t(v.unusualHazards) : ""].filter(Boolean).join("\n\n");
+  return {
+    client: t(v.signee) || t(v.ownerName),
+    trading: key === "accessOther" ? t(v.pca) : t(v.trading),
+    phone: t(v.ownerPhone), email: t(v.ownerEmail),
+    address: {address: t(v.ownerAddress).replace(/\s*\n\s*/g, ", "), lat: null, lng: null},
+    description: acts.length ? "Activities agreed with the landowner:\n" + acts.join("\n") : "",
+    notes,
+  };
+}
+function jobSheetFromAccess(v){
+  const data = jobSheetData(current, v);
+  if (isStarted("jobSheet") && !(drafts.jobSheet && drafts.jobSheet._sent) && !confirm("You already have a job sheet started. Replace it with this one?")) return;
+  drafts.jobSheet = Object.assign(blankValues(FORMS.jobSheet), data); invContext = null;
+  location.hash = "#job-sheet";
+}
 FORMS.visitor = {
   staffField: "inductedBy",
   hash: "#visitor-induction",
@@ -1841,7 +1882,7 @@ function bind(){
     if (stp){ const k = stp.dataset.sf, nv = Math.max(0, (parseInt(v[k], 10) || 0) + (+stp.dataset.step)); v[k] = String(nv);
       const inp = $(`#g-${k}`); if (inp) inp.value = nv; const er = $(`#g-${k}-err`); if (er) er.hidden = true; autoSave(); return; }
     if (t.id === "g-share") return share();
-    if (t.id === "g-another") return anotherForm();
+    if (t.id === "g-another"){ const x = anotherBtn(); if (x) x.fn(); return; }
     if (t.id === "g-pdf") return download();
     if (t.id === "g-mail"){ e.preventDefault(); location.href = mailHref(); return; }
     if (t.id === "g-clear"){ $("#g-clear-wrap").innerHTML = `<span class="confirm">Clear everything on this form? <button type="button" class="btn-small btn-primary" id="g-clear-yes">Clear</button><button type="button" class="btn-small" id="g-clear-no">Keep</button></span>`; return; }
@@ -2293,10 +2334,10 @@ async function share(){
   if (!R.emails.length) return status("Tick who to send it to (above the Send button).", true);
   if (mailOn()){
     const btn = $("#g-share"); if (btn) btn.disabled = true; status("Sending…"); SB("sending", "Sending form…", "Please wait. Don't close the app.");
-    try{ await window.NZCS_HOOKS.emailPdf(file, R.emails, fileTitle(), window.NZCS_HOOKS.emailText(FORMS[current].title, purposeOf(FORMS[current], values()), staffNames(FORMS[current], values())), R.label); status("Sent to " + R.label + " (" + to + "). Tap Clear form when you're done."); values()._sent = true; dropCurrentDraft(); if (window.NZCS_SENTLOG) window.NZCS_SENTLOG.logSent(fileTitle(), R.label); afterSent(); SB("sent", "Form sent", "Emailed to " + R.label + ".", clearAndExit, anotherBtn()); offerSheetDone(); if (btn){ btn.disabled = false; btn.textContent = "Send again"; } return; }
+    try{ await window.NZCS_HOOKS.emailPdf(file, R.emails, fileTitle(), window.NZCS_HOOKS.emailText(FORMS[current].title, purposeOf(FORMS[current], values()), staffNames(FORMS[current], values())), R.label); status("Sent to " + R.label + " (" + to + "). Tap Clear form when you're done."); values()._sent = true; dropCurrentDraft(); if (window.NZCS_SENTLOG) window.NZCS_SENTLOG.logSent(fileTitle(), R.label); afterSent(); { const x = anotherBtn(); SB("sent", "Form sent", "Emailed to " + R.label + "." + (x && x.ask ? " " + x.ask : ""), clearAndExit, x); } offerSheetDone(); if (btn){ btn.disabled = false; btn.textContent = "Send again"; } return; }
     catch(err){
       if (err.offline){ try{ await window.NZCS_HOOKS.queueMail(file, R.emails, fileTitle(), window.NZCS_HOOKS.emailText(FORMS[current].title, purposeOf(FORMS[current], values()), staffNames(FORMS[current], values())), R.label);
-        if (btn){ btn.disabled = true; btn.textContent = "In the Outbox"; } values()._sent = true; dropCurrentDraft(); afterSent(); SB("outbox", "No signal: saved in the Outbox", SB_OUTBOX, clearAndExit, anotherBtn()); return status("No signal. Saved in the Outbox: it will send by itself next time the app is open with signal. You can clear the form now."); }catch(e2){} }
+        if (btn){ btn.disabled = true; btn.textContent = "In the Outbox"; } values()._sent = true; dropCurrentDraft(); afterSent(); { const x = anotherBtn(); SB("outbox", "No signal: saved in the Outbox", SB_OUTBOX + (x && x.ask ? " " + x.ask : ""), clearAndExit, x); } return status("No signal. Saved in the Outbox: it will send by itself next time the app is open with signal. You can clear the form now."); }catch(e2){} }
       SB("fail", "The form didn't send", (err.offline ? "No signal." : err.message) + " Tap Share PDF instead.");
       window.NZCS_HOOKS.mailFailed(); if (btn){ btn.disabled = false; btn.textContent = "Share PDF instead"; } const h = $("#g-share-hint"); if (h) h.textContent = shareHint();
       return status((err.offline ? "No signal, so the email didn't send." : err.message) + " Tap Share PDF instead to use your phone's share menu.", true); }
@@ -2313,9 +2354,10 @@ async function share(){
 // After a send (or Outbox save): the form's own follow-up, and a "Check another firearm" button where the form has one.
 function afterSent(){
   const form = FORMS[current]; if (form.afterSend) form.afterSend(values()); if (form.autosave) autoDrop(current);
-  if (form.another && !$("#g-another")){ const st = $("#g-status"); if (st) st.insertAdjacentHTML("afterend", `<div class="btns"><button type="button" class="btn-hivis" id="g-another">${esc(form.another)}</button></div>`); }
+  const x = anotherBtn();
+  if (x && !$("#g-another")){ const st = $("#g-status"); if (st) st.insertAdjacentHTML("afterend", `<div class="btns"><button type="button" class="btn-hivis" id="g-another">${esc(x.label)}</button></div>`); }
 }
-const anotherBtn = () => FORMS[current].another ? {label: FORMS[current].another, fn: anotherForm} : null;
+const anotherBtn = () => { const f = FORMS[current]; if (f.offer) return f.offer(values()); return f.another ? {label: f.another, fn: anotherForm} : null; };
 // A fresh form with some answers copied over (Firearm check: the checker and the storage answers).
 function anotherForm(){
   const form = FORMS[current], keep = form.carry ? form.carry(values()) : {};
