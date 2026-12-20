@@ -5,7 +5,7 @@
 import { sendMail, mailReady, MAIL_TO_ALLOWED, MAX_PDF } from "./mail.js";
 
 const ALLOWED_ORIGINS = ["https://wade-14.github.io"];
-const MAX_BODY = 600_000;          // bytes; a day with a signature is ~30 KB
+const MAX_BODY = 1_600_000;        // bytes; a day with a signature is ~30 KB; incidents and job sheets can carry photos (20-12-2026)
 const MAX_SIG = 250_000;           // characters of signature data URL
 const KEEP_COMPLETED_DAYS = 365;
 const JOB_KINDS = ["pest", "enviro"];   // Charge Out – Pest Control / Environmental Enhancement   // completed jobs are removed after a year
@@ -145,7 +145,7 @@ function okEndpoint(u){
 function cleanIncidentPart(obj){
   if (!obj || typeof obj !== "object") throw new Error("Missing incident details.");
   const text = JSON.stringify(obj);
-  if (text.length > 500000) throw new Error("That's too much to save in one go. Remove a photo or two and try again.");
+  if (text.length > 1_200_000) throw new Error("That's too much to save in one go. Remove a photo or two and try again.");   // up to 3 photos (20-12-2026)
   return text;
 }
 
@@ -294,7 +294,7 @@ async function handle(req, env, ctx) {
   }
   /* ---------- Job sheets in progress (managers only) ---------- */
   if (path.startsWith("/api/jobsheets") && role !== "manager") return fail(req, env, 403, "Only managers can use job sheets.");
-  const sheetData = body => { const d = JSON.stringify(body.data || {}); if (d.length > 200_000) throw new Error("That job sheet is too big to save."); return d; };
+  const sheetData = body => { const d = JSON.stringify(body.data || {}); if (d.length > 1_500_000) throw new Error("That job sheet is too big to save. Remove a photo or two and try again."); return d; };   // photos and maps (20-12-2026)
   if (path === "/api/jobsheets" && req.method === "GET") {
     const { results } = await env.DB.prepare("SELECT id, client, created_at, updated_at FROM jobsheets ORDER BY updated_at DESC LIMIT 200").all();
     return json(req, env, { sheets: results });

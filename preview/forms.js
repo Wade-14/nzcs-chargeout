@@ -403,6 +403,7 @@ const INCIDENT_EMPLOYEE = [
     { id:"didAbout", type:"textarea", label:"What did you do about it?" },
     { id:"stillToDo", type:"textarea", label:"What still needs to be done?" },
     { id:"learned", type:"textarea", label:"What did you learn from it? What can be improved?" },
+    { id:"photos", type:"photos", label:"Photos of the accident / scene (optional, up to 3)", max:3 },   // Wade, 20-12-2026
   ]},
   { title: "Injury or illness", fields: [
     { id:"injury", type:"textarea", label:"Describe the injury or illness" },
@@ -913,6 +914,9 @@ FORMS.jobSheet = {
     ]},
     { title: "Notes", fields: [
       { id:"notes", type:"textarea", label:"Notes about the job site", placeholder:"Contacts, sign-in, stock, access, hazards", big:true },
+    ]},
+    { title: "Photos and maps", fields: [
+      { id:"photos", type:"photos", label:"Photos, maps or plans (optional, up to 5)", max:5 },   // Wade, 20-12-2026
     ]},
   ],
 };
@@ -1489,12 +1493,12 @@ function fieldHTML(form, f, v){
       const list = v[f.id] || [];
       return `<div class="field"><span class="label">${esc(f.label)}</span>
         <div class="photos">${list.map((p,i) => `<div class="photo"><img src="${p}" alt="Photo ${i+1}"><button type="button" class="icon-btn" data-photodel="${f.id}" data-i="${i}" aria-label="Remove photo ${i+1}">×</button></div>`).join("")}</div>
-        <div class="photo-btns">
+        ${f.max && list.length >= f.max ? `<span class="hint">That's the most photos for this form (${f.max}). Remove one to add another.</span>` : `<div class="photo-btns">
           <label class="btn btn-small photo-add" for="${id}-camera"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Take photo</label>
           <input type="file" id="${id}-camera" data-gph="${f.id}" accept="image/*" capture="environment" hidden>
           <label class="btn btn-small photo-add" for="${id}-file"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 17l-5-5-9 8"/></svg>Choose from gallery</label>
           <input type="file" id="${id}-file" data-gph="${f.id}" accept="image/*" multiple hidden>
-        </div>
+        </div>`}
         <span class="hint" id="${id}-status">Photos are shrunk to keep the email small.</span></div>`;
     }
   }
@@ -1519,6 +1523,7 @@ function render(){
 function lockedHTML(s, v){
   const rows = s.fields.filter(f => f.id && (!f.showIf || f.showIf(v))).map(f => {
     if (f.type === "signatures") return v[f.id].filter(x => x.sig).map(x => `<div class="ro-row"><span class="hint">${esc(f.label)}</span><span>${esc(x.name || "")}<br><img class="ro-sig" src="${x.sig}" alt="Signature"></span></div>`).join("");
+    if (f.type === "photos") return (v[f.id] || []).length ? `<div class="ro-row"><span class="hint">${esc(f.label.replace(/\s*\(optional.*\)$/i, ""))}</span><div class="photos">${v[f.id].map((p, i) => `<div class="photo"><img src="${p}" alt="Photo ${i + 1}"></div>`).join("")}</div></div>` : "";
     const a = answerText(f, v); if (!a) return "";
     return `<div class="ro-row"><span class="hint">${esc(f.label)}</span><span>${esc(a).replace(/\n/g, "<br>")}</span></div>`;
   }).join("");
@@ -1840,7 +1845,8 @@ function bind(){
       const st = $(`#g-${t.dataset.gph}-status`);
       const files = Array.from(t.files || []); if (!files.length) return;
       st.textContent = "Adding photos…";
-      try{ for (const f of files.slice(0, 10)) v[t.dataset.gph].push(await shrinkPhoto(f)); render(); }
+      const pf = FORMS[current].sections.flatMap(sec => sec.fields).find(x => x.id === t.dataset.gph), room = pf && pf.max ? Math.max(0, pf.max - v[t.dataset.gph].length) : 10;
+      try{ for (const f of files.slice(0, room)) v[t.dataset.gph].push(await shrinkPhoto(f)); render(); autoSoon(); }
       catch(err){ st.textContent = err.message; }
     }
   });
@@ -2098,7 +2104,7 @@ function buildPDF(){
       const colW = (W - 2*M - 6) / 2; let col = 0, rowH = 0;
       // Keep the heading with the first photo: start a new page if the first one won't fit
       try{ const p0 = doc.getImageProperties(photos[0]); const h0 = Math.min(95, colW * p0.height / p0.width); if (y + 12 + h0 > H - 16){ doc.addPage(); y = 20; } }catch(e){}
-      heading(f.label.replace(/\s*\(optional\)\s*$/i, "")); y += 2;
+      heading(f.label.replace(/\s*\(optional[^)]*\)\s*$/i, "")); y += 2;
       photos.forEach(p => {
         let props; try{ props = doc.getImageProperties(p); }catch(e){ return; }
         let w = colW, h = w * props.height / props.width; if (h > 95){ h = 95; w = h * props.width / props.height; }
