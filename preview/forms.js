@@ -152,7 +152,7 @@ const FORMS = {
         { id:"activity", type:"choice", label:"Are you…", options:["Shooting","Counting","Filling bait stations"] },
       ]},
       { title: "Animals", fields: [
-        { id:"tally", type:"tally", label:"Animals", columns:["Seen","Shot","Confirmed kills","Found under bait stations"],
+        { id:"tally", type:"tally", stepper:true, label:"Animals", columns:["Seen","Shot","Confirmed kills","Found under bait stations"],
           // Bait station runs record what's found under the stations instead of what's shot.
           columnsFor: v => v.activity === "Filling bait stations" ? ["Seen","Found under bait stations"] : ["Seen","Shot","Confirmed kills"],
           rows:[
@@ -1428,6 +1428,12 @@ function fieldHTML(form, f, v){
       return `<div class="field"><label for="${id}">${esc(f.label)}${req}</label><input type="time" id="${id}" data-g="${f.id}" value="${esc(v[f.id])}">${err}</div>`;
     case "tally": {
       const T = v[f.id] || {};
+      // stepper:true = a card per animal with big − / + buttons for each count (Kill Sheet, Wade 21-12-2026); the PDF table is unchanged
+      if (f.stepper) return `<div class="field"><span class="label">${esc(f.label)}</span><div class="tally-cards">` +
+        f.rows.map((r, ri) => { const cols = tallyCols(f, v).filter(c => r.cols.includes(c)); if (!cols.length) return "";
+          return `<div class="tally-card"><b>${esc(r.name)}</b>` + cols.map(c => { const k = r.name + "|" + c, iid = `${id}-${ri}-${f.columns.indexOf(c)}`;
+            return `<div class="tally-step"><label for="${iid}">${esc(c)}</label><button type="button" class="step-btn" data-tstep="-1" data-gtf="${f.id}" data-key="${esc(k)}" aria-label="One less: ${esc(r.name)} ${esc(c.toLowerCase())}">−</button><input type="number" inputmode="numeric" min="0" step="1" id="${iid}" data-gt="${f.id}" data-key="${esc(k)}" value="${esc(T[k] ?? "")}" placeholder="0"><button type="button" class="step-btn" data-tstep="1" data-gtf="${f.id}" data-key="${esc(k)}" aria-label="One more: ${esc(r.name)} ${esc(c.toLowerCase())}">+</button></div>`; }).join("") + `</div>`; }).join("") +
+        `</div></div>`;
       return `<div class="field"><span class="label">${esc(f.label)}</span><div class="tally-scroll"><table class="tally"><thead><tr><th></th>${tallyCols(f, v).map(c => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>` +
         f.rows.map((r,ri) => `<tr><th scope="row">${esc(r.name)}</th>${tallyCols(f, v).map((c,ci) => r.cols.includes(c)
           ? `<td><input type="number" inputmode="numeric" min="0" step="1" id="${id}-${ri}-${f.columns.indexOf(c)}" data-gt="${f.id}" data-key="${esc(r.name + "|" + c)}" value="${esc(T[r.name + "|" + c] ?? "")}" placeholder="0" aria-label="${esc(r.name + " " + c.toLowerCase())}"></td>`
@@ -1888,6 +1894,9 @@ function bind(){
     if (t.id === "g-save-sheet") return saveSheet(t);
     if (t.id === "g-save-draft") return saveDraft(t);
     if (t.id === "g-sheet-done"){ window.NZCS_HOOKS.deleteJobSheet(invContext.sheetId).then(() => { invContext = null; delete values()._sheetId; autoSave(); $("#g-after").innerHTML = ""; status("Removed from Job sheets in progress."); }).catch(err => status(err.message, true)); return; }
+    const tst = t.closest("[data-tstep]");
+    if (tst){ const T = v[tst.dataset.gtf] || (v[tst.dataset.gtf] = {}), k = tst.dataset.key, nv = Math.max(0, (parseInt(T[k], 10) || 0) + (+tst.dataset.tstep));
+      T[k] = String(nv); const inp = tst.parentElement.querySelector("input"); if (inp) inp.value = nv; autoSoon(); return; }
     const stp = t.closest("[data-step]");
     if (stp){ const k = stp.dataset.sf, nv = Math.max(0, (parseInt(v[k], 10) || 0) + (+stp.dataset.step)); v[k] = String(nv);
       const inp = $(`#g-${k}`); if (inp) inp.value = nv; const er = $(`#g-${k}-err`); if (er) er.hidden = true; autoSave(); return; }
