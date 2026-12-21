@@ -48,6 +48,8 @@ All forms work the same way: fill in top to bottom, sign, then tap **Send PDF**.
 
 **Saving a draft (Kill Sheet, Landowner Access Agreements, Firearm Monthly Check and Electrical Items Test):** not finished? Tap **Save as draft** at the bottom and open it later from **Drafts** at the top of the form. Once it's sent, the draft is removed. Kill Sheet, Firearm Monthly Check and Electrical Items Test drafts stay on your phone. Access agreement drafts are shared, so any phone can open and finish them (with no signal they save to your phone until you save again in signal).
 
+**Counting on the Kill Sheet:** each animal has its own card. Tap the big **+** and **−** buttons to count (or tap the number and type it).
+
 **Managers, after a landowner access agreement:** once it's sent, the app asks **Do you want to fill out a job sheet also?** Tap **Fill out a job sheet** and it opens with the landowner's name, property / trading name, phone, email and address, the activities they agreed to, and the control details and hazards in the notes. Check it, add the materials and equipment (and up to 5 photos, maps or plans at the bottom), then send or save it as usual. A job sheet you're filling in is kept on your phone as you go, so you can close the app and carry on later.
 
 **Where forms go:** Charge Outs go to Sam, Wade and Gareth. Finished incident reports go to Wade, Gareth and Toby. Every other form goes to Wade and Gareth.
